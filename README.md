@@ -1,23 +1,10 @@
-# Apps
+# Prototypes
 
-[![build status](https://travis-ci.org/hung-phan/apps.svg?branch=master)](http://travis-ci.org/hung-phan/apps/)
+Standalone experiments. Each top-level directory is its own self-contained project
+with its own toolchain and dependencies — there is no shared build at the root.
 
-## Run
+| Project | Language | What it is |
+|---|---|---|
+| [go-websocket](go-websocket/) | Go 1.26 | WebSocket and TCP server: connection hub, per-connection handlers with health checks, batched reads and writes |
 
-```bash
-$ go run main.go
-```
-
-## Build
-
-```bash
-$ go build main.go
-$ ./main
-```
-
-## Test
-
-```bash
-$ go vet .
-$ go test -v -race ./...
-```
+Agent guidance lives in [AGENTS.md](AGENTS.md).
