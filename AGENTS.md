@@ -48,8 +48,31 @@ steps, and do not stop at "pushed, shall I open a PR?".
 
 Ask only when the *content* of the change is genuinely the user's call.
 
+## Worktrees
+
+Develop each feature or new prototype in its own git worktree, so several can
+proceed at once without anyone switching branches underneath anyone else:
+
+```sh
+git worktree add ../prototypes-<name> -b <name>
+cd ../prototypes-<name>
+
+git worktree list
+git worktree remove ../prototypes-<name>    # once the PR is merged
+```
+
+A worktree is a full checkout sharing one `.git`, so branches never collide and
+nothing has to be stashed to look at something else. Treat the path as disposable:
+the branch is the work, the directory is scratch.
+
+Worktrees isolate *files*, not the machine. Two worktrees still share ports, the
+descriptor table and the ephemeral port range, so benchmarks and load tests in
+different worktrees interfere exactly as much as in one — bind port 0, and run
+measurements serially.
+
 ## Several agents at once
 
-Give each agent its own file. Two agents editing one file will overwrite each other,
-and two running benchmarks or load tests at the same time will corrupt each other's
-numbers — run measurements serially.
+Give each agent its own file, or its own worktree when the work is big enough to
+warrant a branch. Two agents editing one file will overwrite each other, and two
+running benchmarks or load tests at the same time will corrupt each other's numbers
+— run measurements serially.
