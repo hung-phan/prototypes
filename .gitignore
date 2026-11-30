@@ -8,3 +8,10 @@
 
 # Output of the go coverage tool, specifically when used with LiteIDE
 *.out
+
+# Agent tooling and session scratch
+.project-state/
+.agents/
+.claude/
+.serena/
+.zed/

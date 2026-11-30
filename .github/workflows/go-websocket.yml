@@ -1,0 +1,40 @@
+name: go-websocket
+
+on:
+  push:
+    branches: [master]
+    paths: ['go-websocket/**', '.github/workflows/go-websocket.yml']
+  pull_request:
+    paths: ['go-websocket/**', '.github/workflows/go-websocket.yml']
+
+defaults:
+  run:
+    working-directory: go-websocket
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go-websocket/go.mod
+          cache-dependency-path: go-websocket/go.sum
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - run: go vet ./...
+
+      # -short keeps the load tests small: a hosted runner has far fewer cores and
+      # descriptors than the numbers in README.md were measured on
+      - run: go test -race -short ./...
+
+      - name: coverage
+        run: |
+          go test -coverprofile=cover.out ./...
+          go tool cover -func=cover.out | tail -1
+          percent=$(go tool cover -func=cover.out | awk 'END { print $NF }' | tr -d '%')
+          awk -v p="$percent" 'BEGIN { exit !(p >= 95) }' \
+            || { echo "::error::coverage ${percent}% is below the 95% bar"; exit 1; }
