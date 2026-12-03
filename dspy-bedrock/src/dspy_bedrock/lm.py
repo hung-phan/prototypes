@@ -10,13 +10,7 @@ from typing import Any
 
 import dspy
 
-from dspy_bedrock.config import (
-    COMPOSE_MAX_TOKENS,
-    COMPOSE_MODEL_ID,
-    OPENAI_MODEL_ID,
-    Settings,
-    load,
-)
+from dspy_bedrock.config import COMPOSE_MAX_TOKENS, OPENAI_MODEL_ID, Settings, load
 from dspy_bedrock.engine import AsyncBedrockConverseEngine, BedrockConverseEngine
 
 
@@ -24,7 +18,10 @@ def bedrock_lm(
     settings: Settings | None = None,
     *,
     model_id: str | None = None,
-    temperature: float = 0.0,
+    # None, not a number: the newer Anthropic models deprecate `temperature` outright
+    # (Converse answers "`temperature` is deprecated for this model"), and dspy.LM
+    # already treats None as unset, so nothing is sent unless a caller asks for one.
+    temperature: float | None = None,
     max_tokens: int = 1024,
     cache: bool = True,
     num_retries: int = 2,
@@ -51,7 +48,7 @@ def bedrock_lm_via_litellm(
     settings: Settings | None = None,
     *,
     model_id: str | None = None,
-    temperature: float = 0.0,
+    temperature: float | None = None,
     max_tokens: int = 1024,
     **litellm_kwargs,
 ) -> dspy.LM:
@@ -98,14 +95,12 @@ def configure_litellm(settings: Settings | None = None, **kwargs) -> dspy.LM:
 
 
 def compose_lm(settings: Settings | None = None, **kwargs) -> dspy.LM:
-    """The LM for the surface-composing route. See ``config.COMPOSE_MODEL_ID`` for why
-    it is not the one every other route uses."""
+    """The LM for the surface-composing route: the default model, a bigger budget.
+
+    See ``config.COMPOSE_MAX_TOKENS`` - 1024 truncates a composed surface mid-block.
+    """
     return bedrock_lm_via_litellm(
-        settings,
-        model_id=COMPOSE_MODEL_ID,
-        max_tokens=COMPOSE_MAX_TOKENS,
-        cache=False,
-        **kwargs,
+        settings, max_tokens=COMPOSE_MAX_TOKENS, cache=False, **kwargs
     )
 
 
@@ -129,7 +124,7 @@ def openai_bedrock_lm(
     settings: Settings | None = None,
     *,
     model_id: str | None = None,
-    temperature: float = 0.0,
+    temperature: float | None = None,
     max_tokens: int = 1024,
     cache: bool = True,
     num_retries: int = 2,

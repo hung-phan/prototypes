@@ -83,7 +83,9 @@ def test_bedrock_lm_borrows_a_boto3_engine_for_both_sync_and_async():
     assert lm.model == MODEL
     assert isinstance(lm.engine, BedrockConverseEngine)
     assert isinstance(lm.async_engine, AsyncBedrockConverseEngine)
-    assert lm.kwargs == {"temperature": 0.0, "max_tokens": 1024}
+    # temperature is None, not a number: the newer Anthropic models deprecate it, and
+    # dspy.LM treats None as unset so nothing reaches the provider
+    assert lm.kwargs == {"temperature": None, "max_tokens": 1024}
     assert lm.cache is True
     assert lm.num_retries == 2
 
@@ -115,7 +117,7 @@ def test_the_litellm_route_prefixes_the_model_and_asks_for_the_engine_by_name():
     # the default engine="auto" would reject bedrock/: 3.5 has no native Bedrock provider
     assert lm.engine == "litellm"
     assert lm.kwargs == {
-        "temperature": 0.0,
+        "temperature": None,
         "max_tokens": 64,
         "aws_region_name": REGION,
         "aws_profile_name": PROFILE,
@@ -162,18 +164,17 @@ def test_configure_litellm_installs_the_litellm_route_globally(restored_dspy_set
     assert dspy.settings.adapter.use_json_adapter_fallback is False
 
 
-def test_compose_lm_pins_the_stronger_model_and_a_bigger_token_budget():
-    """The composing route is the one place a small model is visibly worse, and 1024
-    tokens truncates a surface mid-block. Both are properties of the route, so they are
-    code rather than configuration."""
+def test_compose_lm_raises_only_the_token_budget():
+    """1024 truncates a composed surface mid-block. The model is no longer special-cased
+    - that was only needed while the default was a small one."""
     pytest.importorskip("litellm", reason="needs `uv sync --extra litellm`")
 
-    from dspy_bedrock.config import COMPOSE_MAX_TOKENS, COMPOSE_MODEL_ID
+    from dspy_bedrock.config import COMPOSE_MAX_TOKENS, MODEL_ID
     from dspy_bedrock.lm import compose_lm
 
     lm = compose_lm(Settings(profile="p", region="us-east-1"))
 
-    assert lm.model == f"bedrock/{COMPOSE_MODEL_ID}"
+    assert lm.model == f"bedrock/{MODEL_ID}"
     assert lm.kwargs["max_tokens"] == COMPOSE_MAX_TOKENS
     assert COMPOSE_MAX_TOKENS > 1024
 
@@ -186,7 +187,7 @@ def test_compose_context_pins_the_adapter_as_well_as_the_lm():
 
     from dspy.dsp.utils.settings import settings
 
-    from dspy_bedrock.config import COMPOSE_MODEL_ID
+    from dspy_bedrock.config import MODEL_ID
     from dspy_bedrock.lm import compose_context
 
     with compose_context(Settings(profile="p", region="us-east-1")):
@@ -195,4 +196,4 @@ def test_compose_context_pins_the_adapter_as_well_as_the_lm():
 
     assert isinstance(adapter, dspy.ChatAdapter)
     assert adapter.use_json_adapter_fallback is False
-    assert model == f"bedrock/{COMPOSE_MODEL_ID}"
+    assert model == f"bedrock/{MODEL_ID}"

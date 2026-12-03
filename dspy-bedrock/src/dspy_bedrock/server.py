@@ -133,8 +133,8 @@ def build_app(
     endpoints without Bedrock, and so one fake LM does not have to answer several
     different signatures.
 
-    An injected ``compose`` also keeps the ambient LM: only the one this function builds
-    for itself gets pinned to ``COMPOSE_MODEL_ID``.
+    An injected ``compose`` also keeps the ambient LM and adapter: only the one this
+    function builds for itself gets ``compose_context``'s raised token budget.
     """
     app = FastAPI(title="dspy-bedrock AG-UI agent")
     program = module if module is not None else dspy.Predict(Draft)

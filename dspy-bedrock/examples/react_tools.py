@@ -124,7 +124,7 @@ def build_lm(settings: Settings) -> tuple[dspy.LM, ToolSpy]:
         settings.model_id,
         engine=engine,
         async_engine=AsyncBedrockConverseEngine(client=client),
-        temperature=0.0,
+        # no temperature: the default model deprecates it, and Converse rejects a value
         max_tokens=2048,
         # caching a ReAct run would hide the loop on a second run
         cache=False,
