@@ -83,3 +83,16 @@ async def test_a_sync_call_on_an_async_only_module_fails_loudly():
     modules deliberately do not have."""
     with pytest.raises(AttributeError, match="forward"):
         DraftModule()(question="why pool?")
+
+
+async def test_the_real_critique_module_runs_over_an_lm():
+    """CritiqueModule.aforward is otherwise only exercised through a stub, so the
+    two-input signature call it makes is never checked."""
+    with dspy.context(
+        lm=fake_lm(VERDICT), adapter=dspy.ChatAdapter(use_json_adapter_fallback=False)
+    ):
+        prediction = await CritiqueModule().acall(
+            question="why pool?", answer="Pooling reuses sockets."
+        )
+
+    assert prediction.verdict == "Adequate but terse."

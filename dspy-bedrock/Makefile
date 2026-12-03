@@ -3,7 +3,7 @@
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-12s %s\n", $$1, $$2}'
 
-install: ## sync the venv (Python 3.15 via .mise.toml)
+install: ## sync the venv (Python 3.14 via .python-version)
 	uv sync
 
 fmt: ## format and auto-fix
@@ -24,7 +24,7 @@ test-cov: ## run with coverage on src/
 	uv run pytest -q --cov --cov-report=term-missing
 
 # what CI should run
-check: lint types test ## lint + types + tests
+check: lint types test-cov ## lint + types + tests + the coverage gate
 
 demo: ## end-to-end demo; needs .env and real Bedrock credentials
 	uv run python -m dspy_bedrock.demo

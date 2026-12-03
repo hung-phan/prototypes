@@ -65,10 +65,15 @@ filterwarnings = [
 [tool.coverage.run]
 source = ["src/dspy_bedrock"]
 branch = true
+# the `make demo` entry point: it only sequences calls into the modules measured here,
+# and every step needs live Bedrock
+omit = ["src/dspy_bedrock/demo.py"]
 
 [tool.coverage.report]
 show_missing = true
 exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
+# src/ is at 100%; the gate sits lower so one defensive line is not a build failure
+fail_under = 95
 
 [tool.ruff]
 target-version = "py312"

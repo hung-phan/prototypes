@@ -299,3 +299,21 @@ async def test_healthz_is_available():
         transport=transport, base_url="http://testserver"
     ) as client:
         assert (await client.get("/healthz")).json() == {"status": "ok"}
+
+
+class UnmappablePrediction(dspy.Prediction):
+    """DSPy has Prediction subclasses, and a client may add its own; one that breaks
+    the mapping protocol must not take the whole run down with it."""
+
+    def keys(self, include_dspy=False):
+        raise TypeError("not a mapping")
+
+
+async def test_a_prediction_that_cannot_be_dict_ed_degrades_to_its_repr():
+    events = await drain([UnmappablePrediction()])
+
+    snapshots = [e for e in events if isinstance(e, StateSnapshotEvent)]
+
+    assert len(snapshots) == 1
+    assert set(snapshots[0].snapshot) == {"result"}
+    assert [e for e in events if isinstance(e, RunFinishedEvent)], "run must still end"

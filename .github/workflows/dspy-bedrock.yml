@@ -31,4 +31,4 @@ jobs:
 
       # no AWS credentials here, so the suite must pass entirely on fakes and
       # litellm's mock_response; the live walkthrough is done by hand
-      - run: uv run pytest -q
+      - run: uv run pytest -q --cov --cov-report=term-missing
