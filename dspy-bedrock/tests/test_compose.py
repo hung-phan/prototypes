@@ -262,9 +262,22 @@ def test_a_block_outside_the_union_never_becomes_an_object(payload):
         BLOCKS.validate_python(payload)
 
 
-def test_an_action_naming_a_function_outside_the_literal_is_refused():
+@pytest.mark.parametrize("function", ["delete_all_incidents", "openUrl", "", "eval"])
+def test_an_action_naming_a_function_outside_the_literal_is_refused(function):
+    """Validated as parsed JSON, because that is how a model's output actually arrives:
+    the `Literal` has to hold at run time, not only in the type checker."""
     with pytest.raises(ValidationError):
-        Act(label="wipe", function="delete_all_incidents")
+        Act.model_validate({"label": "wipe", "function": function})
+
+
+def test_an_actions_block_carrying_an_unknown_function_is_refused_whole():
+    with pytest.raises(ValidationError):
+        BLOCKS.validate_python(
+            {
+                "kind": "actions",
+                "acts": [{"label": "wipe", "function": "delete_all_incidents"}],
+            }
+        )
 
 
 def test_a_hostile_string_lands_in_a_text_node_without_changing_the_structure():
@@ -309,17 +322,56 @@ def test_the_gallery_fetches_nothing_from_another_host():
     assert offsite == [], f"gallery would fetch {offsite}"
 
 
-async def test_the_composer_asks_its_signature_and_returns_the_blocks():
-    composed = dspy.Prediction(severity="low", source="s", blocks=[Prose(text="p")])
+COMPOSED_REPLY = "\n".join(
+    [
+        "[[ ## severity ## ]]",
+        "high",
+        "",
+        "[[ ## source ## ]]",
+        "cloudwatch, deploy-log",
+        "",
+        "[[ ## blocks ## ]]",
+        json.dumps(
+            [
+                {"kind": "heading", "text": "checkout-api degraded"},
+                {"kind": "gauge", "label": "error rate", "value": 61},
+                {
+                    "kind": "actions",
+                    "acts": [{"label": "Roll back", "function": "rollback"}],
+                },
+            ]
+        ),
+        "",
+        "[[ ## completed ## ]]",
+    ]
+)
 
-    class Stub(dspy.Module):
-        async def acall(self, **kwargs):
-            return composed
 
-    composer = Composer()
-    composer.compose = Stub()
+async def test_the_composer_parses_the_union_back_into_blocks():
+    """Not just that a call returns: that DSPy's adapter round-trips the discriminated
+    union into real Block objects rather than leaving dicts the mapping cannot match."""
+    pytest.importorskip("litellm", reason="needs `uv sync --extra litellm`")
 
-    assert await composer.acall(request="why") is composed
+    lm = dspy.LM(
+        "bedrock/amazon.nova-lite-v1:0",
+        engine="litellm",
+        aws_region_name="us-east-1",
+        temperature=0,
+        max_tokens=512,
+        cache=False,
+        mock_response=COMPOSED_REPLY,
+    )
+
+    with dspy.context(lm=lm, adapter=dspy.ChatAdapter(use_json_adapter_fallback=False)):
+        prediction = await Composer().acall(request="what is wrong with checkout?")
+
+    assert [block.kind for block in prediction.blocks] == [
+        "heading",
+        "gauge",
+        "actions",
+    ]
+    assert prediction.blocks[2].acts[0].function == "rollback"
+    assert {"Slider", "Button"} <= kinds(blocks_to_surface(prediction))
 
 
 def test_the_gallery_claims_no_severity_because_it_is_not_an_incident():
