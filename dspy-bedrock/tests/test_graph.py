@@ -34,7 +34,7 @@ async def test_both_node_modules_are_async_only():
 
 
 class StubDraft(dspy.Module):
-    async def aforward(self, question: str) -> dspy.Prediction:
+    async def aforward(self, question: str, **kwargs) -> dspy.Prediction:
         return dspy.Prediction(answer=f"drafted:{question}")
 
 

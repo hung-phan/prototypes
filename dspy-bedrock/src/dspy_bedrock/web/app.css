@@ -20,20 +20,24 @@
 }
 
 :root {
-  --bg: #16161a;
-  --rail: #101013;
-  --panel: #1d1d22;
-  --line: #2c2c33;
-  --line-soft: #24242a;
-  --text: #ecebe8;
-  --text-dim: #a6a4a0;
-  --text-faint: #92908b;
-  --accent: #d9643a;
-  --accent-dim: #8e4024;
-  --user: #26262d;
-  --accent-hover: #e8764c;
-  --on-accent: #1a0d07;
-  --scroll-hover: #3a3a43;
+  /* A light theme because of the use scene, not the category: this console is read at a
+     desk, in daylight, beside an editor and a terminal that are already dark. The warm
+     neutral is kept from the dark world - the greys carry a little red, so white does
+     not read as clinical next to the orange. */
+  --bg: #ffffff;
+  --rail: #f8f7f5;
+  --panel: #f1efec;
+  --line: #ddd8d1;
+  --line-soft: #efedea;
+  --text: #1b1a18;
+  --text-dim: #5a5651;
+  --text-faint: #6a655d;
+  --accent: #b84a19;
+  --accent-dim: #f0c9b6;
+  --user: #eeebe7;
+  --accent-hover: #9c3d12;
+  --on-accent: #ffffff;
+  --scroll-hover: #c6c0b7;
   --r-sm: 8px;
   --r-md: 10px;
   --r-lg: 14px;
@@ -303,12 +307,14 @@ code {
   gap: 11px;
   padding: 11px 13px;
   border: 1px solid var(--line);
-  border-left: 2px solid var(--text-faint);
   border-radius: var(--r-sm);
   background: var(--line-soft);
 }
 .a2ui-callout[data-tone="warning"],
-.a2ui-callout[data-tone="error"] { border-left-color: var(--accent); }
+.a2ui-callout[data-tone="error"] {
+  border-color: var(--accent-dim);
+  background: #fdf3ed;
+}
 .a2ui-callout > .a2ui-text { max-width: none; }
 
 .a2ui-icon {
@@ -320,12 +326,10 @@ code {
   border-radius: var(--r-pill);
   background: var(--line);
   color: var(--text-dim);
-  font-size: 11px;
-  font-weight: 700;
-  line-height: 1;
 }
+.a2ui-icon svg { width: 13px; height: 13px; display: block; }
 .a2ui-icon[data-icon="warning"],
-.a2ui-icon[data-icon="error"] { background: var(--accent-dim); color: var(--text); }
+.a2ui-icon[data-icon="error"] { background: var(--accent); color: var(--on-accent); }
 
 /* media */
 .a2ui-media { display: block; }
@@ -404,7 +408,9 @@ code {
   font-size: 14px;
   resize: vertical;
 }
-.a2ui-input:focus-visible { outline: none; border-color: var(--accent-dim); }
+.a2ui-input:focus-visible { outline: none; border-color: var(--accent); }
+/* a browser-default placeholder grey belongs to no design system */
+.a2ui-input::placeholder { color: var(--text-faint); opacity: 1; }
 .a2ui-check {
   display: flex;
   align-items: flex-start;
@@ -463,11 +469,14 @@ code {
   width: 100%;
   padding: 13px 14px;
   border: 1px solid var(--line);
-  border-left: 2px solid var(--accent-dim);
   border-radius: var(--r-sm);
   background: var(--line-soft);
 }
 .a2ui-modalbody[hidden] { display: none; }
+
+/* a model's answer carries its own paragraphs and lists as newlines, and there is no
+   markdown renderer here, so the whitespace has to survive or a list runs together */
+.msg.assistant > div > p { white-space: pre-wrap; }
 
 .a2ui-refused {
   margin: 0;

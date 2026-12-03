@@ -38,6 +38,10 @@ A2UI_EVENT = "a2ui.surface"
 class TriageSurface(dspy.Signature):
     """Triage an incident note into the fields a support UI needs."""
 
+    history: dspy.History = dspy.InputField(
+        desc="earlier turns in this thread; a follow-up note updates the same incident "
+        "rather than opening a new one"
+    )
     note: str = dspy.InputField(desc="free text from a reporter")
 
     headline: str = dspy.OutputField(desc="one short line naming the problem")
@@ -136,8 +140,12 @@ class A2uiTriage(dspy.Module):
         super().__init__()
         self.triage = dspy.Predict(TriageSurface)
 
-    async def aforward(self, note: str) -> dspy.Prediction:
-        return await self.triage.acall(note=note)
+    async def aforward(
+        self, note: str, history: dspy.History | None = None
+    ) -> dspy.Prediction:
+        return await self.triage.acall(
+            note=note, history=history or dspy.History(messages=[])
+        )
 
     async def surface(self, note: str, *, surface_id: str = "triage") -> CustomEvent:
         prediction = await self.acall(note=note)

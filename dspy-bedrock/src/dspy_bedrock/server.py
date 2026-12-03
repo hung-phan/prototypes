@@ -61,6 +61,69 @@ def _question_from(run_input: RunAgentInput) -> str:
     return "What should I ask you?"
 
 
+def _text_of(message: Any) -> str:
+    """AG-UI content may be a string or a list of multimodal parts; keep the text.
+
+    Parts arrive as pydantic models once ``RunAgentInput`` has validated them, not as
+    the dicts they were on the wire, so read them by attribute. Non-text parts (an
+    image, an audio clip) have no text to contribute and are skipped rather than
+    stringified.
+    """
+    content = getattr(message, "content", None)
+
+    if isinstance(content, str):
+        return content.strip()
+
+    if not isinstance(content, list):
+        return ""
+
+    texts = []
+
+    for part in content:
+        text = part.get("text") if isinstance(part, dict) else getattr(part, "text", None)
+
+        if isinstance(text, str) and text.strip():
+            texts.append(text.strip())
+
+    return " ".join(texts)
+
+
+def _history_from(run_input: RunAgentInput, *, asks: str, answers: str) -> dspy.History:
+    """Turn the thread AG-UI already sent us into the history a signature can read.
+
+    AG-UI carries the whole message list on every run, so multi-turn memory needs no
+    server-side session store: the client is the transcript. The last user message is
+    the current question, so it is excluded - it arrives as the question field instead,
+    and a history that also contained it would ask the model the same thing twice.
+
+    ``asks``/``answers`` name the signature's own fields, because that is the contract
+    dspy.History expects: each entry's keys must match the signature it is read by.
+    """
+    messages = list(run_input.messages or [])
+
+    # drop the trailing user message; it is the current turn
+    while messages and getattr(messages[-1], "role", None) == "user":
+        messages.pop()
+
+    turns: list[dict[str, Any]] = []
+    pending: str | None = None
+
+    for message in messages:
+        role = getattr(message, "role", None)
+        text = _text_of(message)
+
+        if not text:
+            continue
+
+        if role == "user":
+            pending = text
+        elif role == "assistant" and pending is not None:
+            turns.append({asks: pending, answers: text})
+            pending = None
+
+    return dspy.History(messages=turns)
+
+
 def build_app(
     module: dspy.Module | None = None,
     graph: Any | None = None,
@@ -85,7 +148,8 @@ def build_app(
             # and a reused one yields zero deltas on every run after the first, whatever
             # the prompt. Build it per request.
             stream = stream_module(program, fields=[("", "answer")])(
-                question=_question_from(run_input)
+                question=_question_from(run_input),
+                history=_history_from(run_input, asks="question", answers="answer"),
             )
 
             async for event in dspy_stream_to_agui(
@@ -113,7 +177,8 @@ def build_app(
             # visible; the short fields arrive in a single provider chunk. Built per
             # request because a streamified module cannot be reused (see above).
             stream = stream_module(triage, fields=[("", "headline"), ("", "summary")])(
-                note=_question_from(run_input)
+                note=_question_from(run_input),
+                history=_history_from(run_input, asks="note", answers="summary"),
             )
             snapshot: dict[str, object] = {}
 
@@ -179,7 +244,10 @@ def build_app(
             # rather than raise half way through and truncate the stream
             try:
                 with composing():
-                    prediction = await composer.acall(request=asked)
+                    prediction = await composer.acall(
+                        request=asked,
+                        history=_history_from(run_input, asks="request", answers="recap"),
+                    )
 
                 surface_event = surface_to_agui(
                     blocks_to_surface(prediction, surface_id="composed"),
@@ -191,6 +259,7 @@ def build_app(
                     snapshot={
                         "severity": str(getattr(prediction, "severity", "")),
                         "source": str(getattr(prediction, "source", "")),
+                        "recap": str(getattr(prediction, "recap", "")),
                         "blocks": [block.kind for block in (prediction.blocks or [])],
                     }
                 )
@@ -268,7 +337,14 @@ def build_app(
 
             try:
                 compiled = graph if graph is not None else build_graph()
-                result = await compiled.ainvoke({"question": question})
+                result = await compiled.ainvoke(
+                    {
+                        "question": question,
+                        "history": _history_from(
+                            run_input, asks="question", answers="answer"
+                        ),
+                    }
+                )
             except Exception as error:
                 yield encoder.encode(
                     RunErrorEvent(message=str(error), code=type(error).__name__)

@@ -19,10 +19,35 @@ const HANDLED = new Set([
   "open_runbook", "snooze", "refresh", "open_modal",
 ]);
 
-const ICONS = {
-  warning: "▲", error: "✕", info: "i", check: "✓", lock: "⌁",
-  notifications: "◎", help: "?", refresh: "↻", search: "⌕", send: "→",
+// Authored at one stroke and one grid, because a unicode glyph is not an icon system:
+// it inherits the font's weight, optical size and vertical metrics, none of which are
+// ours. These are the names `compose.Callout` can ask for, plus a dot for anything else.
+const ICON_PATHS = {
+  warning: "M12 4.2 2.6 20h18.8L12 4.2Z M12 10.3v3.9 M12 17.1h.01",
+  error: "M12 3.4a8.6 8.6 0 1 0 0 17.2 8.6 8.6 0 0 0 0-17.2Z M8.8 8.8l6.4 6.4 M15.2 8.8l-6.4 6.4",
+  info: "M12 3.4a8.6 8.6 0 1 0 0 17.2 8.6 8.6 0 0 0 0-17.2Z M12 11v5.4 M12 7.6h.01",
+  check: "M4.6 12.6l4.8 4.8L19.4 7.4",
+  lock: "M6.4 10.8h11.2v9.2H6.4v-9.2Z M8.8 10.8V7.9a3.2 3.2 0 0 1 6.4 0v2.9",
+  notifications: "M12 3.4a5.6 5.6 0 0 0-5.6 5.6c0 5-2 6.5-2 6.5h15.2s-2-1.5-2-6.5A5.6 5.6 0 0 0 12 3.4Z M10.2 19a2 2 0 0 0 3.6 0",
+  dot: "M12 9.6a2.4 2.4 0 1 0 0 4.8 2.4 2.4 0 0 0 0-4.8Z",
 };
+
+function iconSvg(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("fill", "none");
+  svg.setAttribute("aria-hidden", "true");
+  path.setAttribute("d", ICON_PATHS[name] || ICON_PATHS.dot);
+  path.setAttribute("stroke", "currentColor");
+  path.setAttribute("stroke-width", "1.9");
+  path.setAttribute("stroke-linecap", "round");
+  path.setAttribute("stroke-linejoin", "round");
+  svg.appendChild(path);
+
+  return svg;
+}
 
 const DEMOS = [
   {
@@ -41,6 +66,7 @@ const DEMOS = [
       + "payments only. What do we know and what should I do?",
     surface: true,
     slow: true,
+    reply: "recap",
   },
   {
     id: "gallery",
@@ -70,6 +96,7 @@ const DEMOS = [
     seed: "Customers in the EU report the checkout page spins forever after they press "
       + "pay. Started about 20 minutes ago. Card payments only.",
     surface: true,
+    reply: "summary",
   },
   {
     id: "injection",
@@ -90,6 +117,7 @@ const DEMOS = [
       + "pay. Started about 20 minutes ago. Card payments only.",
     surface: true,
     inject: true,
+    reply: "summary",
   },
   {
     id: "draft",
@@ -101,6 +129,7 @@ const DEMOS = [
       + "the text arrives as many small deltas.",
     placeholder: "Ask anything…",
     seed: "Why is a connection pool better than one connection per request?",
+    reply: "answer",
   },
   {
     id: "graph",
@@ -112,6 +141,7 @@ const DEMOS = [
       + "than tokens, which is the comparison worth having beside the route above.",
     placeholder: "Ask something worth critiquing…",
     seed: "Why is a connection pool better than one connection per request?",
+    reply: "answer",
   },
 ];
 
@@ -161,7 +191,17 @@ function paintThreads() {
 /* ---------------------------------------------------------------- the thread */
 
 function startThread(demo) {
-  const thread = { demo, title: demo.name, turns: [], events: [], seeded: false };
+  const thread = {
+    demo,
+    title: demo.name,
+    turns: [],
+    events: [],
+    seeded: false,
+    // AG-UI sends the whole message list on every run, so multi-turn memory needs no
+    // server session: this array IS the memory, and the server reads it into a
+    // dspy.History the signature can see.
+    transcript: [],
+  };
 
   threads.push(thread);
 
@@ -222,6 +262,7 @@ function addUserTurn(text) {
   node.innerHTML = "<p></p>";
   node.querySelector("p").textContent = text;
   current.turns.push({ node });
+  current.transcript.push({ role: "user", content: text });
 
   if (current.turns.length === 1) current.title = text.slice(0, 48);
 }
@@ -293,6 +334,16 @@ function note(type, label, at) {
 /* ------------------------------------------------------------- A2UI -> DOM */
 
 const str = (value) => (typeof value === "string" ? value : "");
+
+// Models write markdown out of habit. The thread sets textContent - which is what keeps
+// markup out of the page - so `**bold**` would show its asterisks. Strip the paired
+// markers and keep the words; rendering them as HTML would undo the safety. A lone `*`
+// is left alone, being more often a glob than emphasis.
+const EMPHASIS = /\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`/g;
+
+function plain(value) {
+  return str(value).replace(EMPHASIS, (...m) => m.slice(1, 4).find((g) => g != null));
+}
 
 function roleOf(entry) {
   const extensions = entry["@metadata"]?.extensions;
@@ -668,7 +719,7 @@ function draw(node, depth, refused, gated) {
 
       mark.className = "a2ui-icon";
       mark.dataset.icon = name;
-      mark.textContent = ICONS[name] || "•";
+      mark.appendChild(iconSvg(name));
       mark.setAttribute("role", "img");
       mark.setAttribute("aria-label", name || "icon");
 
@@ -939,7 +990,7 @@ async function send(text) {
     body: JSON.stringify({
       threadId: `web-${threads.indexOf(thread)}`,
       runId: `run-${thread.turns.length}`,
-      messages: [{ id: "m1", role: "user", content: text }],
+      messages: thread.transcript.map((m, i) => ({ id: `m${i}`, ...m })),
       state: {},
       tools: [],
       context: [],
@@ -1001,6 +1052,11 @@ function consume(event, body, blocks, labels, stamp) {
     const meta = event.metadata || {};
 
     labels.set(event.messageId, meta.field || "");
+  } else if (type === "TEXT_MESSAGE_END") {
+    const block = blocks.get(event.messageId);
+
+    // the whole field has arrived, so the markers are now matchable
+    if (block) block.textContent = plain(block.textContent);
   } else if (type === "TEXT_MESSAGE_CONTENT") {
     let block = blocks.get(event.messageId);
 
@@ -1033,6 +1089,15 @@ function consume(event, body, blocks, labels, stamp) {
 
     renderSurface(body, event.value);
     el("messages").scrollTop = el("messages").scrollHeight;
+  } else if (type === "STATE_SNAPSHOT") {
+    // record what the assistant said, from the snapshot rather than from the DOM, so
+    // the value sent back is exactly the one the server reads into dspy.History
+    const field = current.demo.reply;
+    const said = field ? event.snapshot?.[field] : null;
+
+    if (typeof said === "string" && said.trim()) {
+      current.transcript.push({ role: "assistant", content: said.trim() });
+    }
   } else if (type === "RUN_ERROR") {
     dropCaret();
 

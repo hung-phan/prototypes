@@ -331,6 +331,9 @@ COMPOSED_REPLY = "\n".join(
         "[[ ## source ## ]]",
         "cloudwatch, deploy-log",
         "",
+        "[[ ## recap ## ]]",
+        "checkout-api degraded at 61%; asked for a rollback",
+        "",
         "[[ ## blocks ## ]]",
         json.dumps(
             [
