@@ -65,7 +65,13 @@ def test_serve_starts_uvicorn_on_an_accepted_host(monkeypatch):
         calls.update(host=host, port=port, app=app)
 
     monkeypatch.setattr("uvicorn.run", fake_run)
-    monkeypatch.setattr("dspy_bedrock.lm.configure", lambda: None)
+    # serve() configures the LM before binding, so the real one must be stubbed or the
+    # test needs AWS settings. Deleting the keys too keeps it from passing on a machine
+    # that happens to have a .env, which is how this went green locally and red on CI.
+    monkeypatch.setattr("dspy_bedrock.lm.configure_litellm", lambda **_: None)
+
+    for key in ("AWS_PROFILE", "AWS_REGION"):
+        monkeypatch.delenv(key, raising=False)
 
     serve(host="127.0.0.1", port=9999)
 

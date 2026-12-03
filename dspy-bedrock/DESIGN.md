@@ -476,11 +476,28 @@ in. Borders when they exist are `--hair` (1px) and read as scored lines.
 
 ### Navigation
 There is no nav. The **select rail** is the only navigational surface: a flag-orange
-perforated band, 92px tall, of 74px frames, each a `<button>` carrying its elapsed offset
-in label size over its event kind in label-size 700 caps. Frames thread in from the right
-(`translateX(26px)` + fade, 0.5s). Hover is a `#00000026` darkening — not a colour change.
-Focus pulls the ring inside the cell (`outline-offset: -3px`). Clicking a frame opens the
-sheet dialog with that event's raw payload.
+perforated band, 132px tall, of 74px frames, each a `<button>` carrying its elapsed offset
+in `on-flag-ink` label size over its event kind in label-size 700 caps. Frames thread in
+from the right (`translateX(26px)` + fade, 0.5s). Hover is a `cut-wash` darkening — not a
+colour change. Focus pulls the ring inside the cell (`outline-offset: -3px`). Clicking a
+frame opens the sheet dialog with that event's raw payload.
+
+### Stream state cell
+The one indicator in the header slate that reports a failed run, and it reports it by
+treatment rather than by hue, since there is only one hue. Four states on the same
+label/value pair: **idle** in `muted` (recessed), **open** in `flag` (live), **closed** in
+`window` cream (the slate's default value treatment, so a finished run reads as ordinary),
+and **failed** inverted — `window` cream on a `flag-deep` ground with `0 6px` of padding,
+the only filled text cell on the page. Failure is the one state that takes a box, which is
+why nothing else may.
+
+### Spent runs
+Finished runs hang below the rail instead of being cleared: one row per run in label-size
+`muted-warm` caps (`run 003 · 24 frames · 8.41s`), followed by a miniature of that run's
+strip — one 7×15px cell per frame in `flag-deep`, with struck frames rendered in `muted`
+so a closed run's shape stays readable at a twelfth of the size. The list hides itself
+when empty (`.spent:empty { display: none }`). The miniature is the rail's own geometry
+reduced, never a chart.
 
 ### The Marks (signature component)
 The system's core vocabulary. Four marks, no hues, each a physical gesture, each with a
@@ -495,15 +512,19 @@ thing it explains:
 - **Punched** (`.frame.punched`) — the cell knocked back to sheet black with `label` text.
   Refused.
 
-### The Severity Mark (signature component)
-One display word in flag orange, `clamp(44px, 7vw, 88px)`, struck by hand as the level
-rises: `medium` and `high` add a 5px cream `border-top` rotated −3.2°, and `high` adds an
-inset cream wash at the baseline (`inset 0 -14px 0 0 #f1ece033`). Rank is stroke count, not
-hue. Unset, the word is an em dash in `label` orange.
+### The Severity Panel (signature component)
+The fold's right column is the second orange field: a flag-ground panel stretched to the
+fold's full height, padding `18px 22px 22px`, its tick and its note in `on-flag-ink`. The
+mark itself is one display word in `flag-text` — dark on orange, `clamp(44px, 7vw, 88px)` —
+struck by hand as the level rises: `medium` and `high` add a 5px `window`-cream
+`border-top` rotated −3.2°, and `high` adds an inset dark wash at the baseline
+(`inset 0 -14px 0 0 #14060022`). Rank is stroke count, not hue. Unset, the word is an em
+dash in `on-flag-idle`. The grease strike is cream because a mark is always window
+material; the type it crosses is dark because it sits on the field.
 
 ### Leader lines (signature component)
 Every A2UI node names itself in the card's right gutter: a 22px hairline rule, then the
-component type in 700 `#4a4234`, then its id, variant, child count and provenance, all at
+component type in 700 `tag-strong`, then its id, variant, child count and provenance, all at
 label size with `0.17em` tracking. Below 900px the gutter collapses and the leader runs
 inline. This is what makes the component tree read as data rather than decoration.
 
@@ -515,7 +536,7 @@ body-size 700 orange caps; the reason is label-size muted caps. Inside the bin's
 ground the pin inverts to sheet black.
 
 ### The Sheet Dialog
-A fixed `#000000c4` scrim with a centred cream panel, `min(760px, 100%)` wide, max 80vh,
+A fixed `{colors.scrim}` veil with a centred cream panel, `min(760px, 100%)` wide, max 80vh,
 the sheet-lift shadow, no radius. Its heading is label-size on-window-muted caps; its
 payload is a `pre` that inherits the condensed face at body size with `white-space:
 pre-wrap`. `.sheet[hidden] { display: none }` is required because the panel's `display:
