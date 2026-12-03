@@ -179,7 +179,62 @@ const DEMOS = [
 const el = (id) => document.getElementById(id);
 const threads = [];
 let current = null;
+let currentPage = null;
 let busy = false;
+
+/* ------------------------------------------------------- the explainer pages */
+
+// An explainer is not a run: no thread, no composer, nothing on the wire. It takes over
+// the middle pane so there is one place to look rather than a second tab.
+async function openPage(page) {
+  current = null;
+  currentPage = page;
+
+  el("thread-title").textContent = page.name;
+  el("thread-blurb").textContent = page.hint;
+  el("composer").hidden = true;
+  el("event-note").textContent = "Nothing on the wire — this page is static.";
+  el("events").textContent = "";
+
+  const box = el("messages");
+
+  box.textContent = "";
+  box.classList.add("reading");
+
+  try {
+    box.appendChild(page.build(await architecture()));
+  } catch (error) {
+    const fail = document.createElement("p");
+
+    fail.className = "a2ui-refused";
+    fail.textContent = `could not read the architecture: ${error.message}`;
+    box.appendChild(fail);
+  }
+
+  box.scrollTop = 0;
+  paintPages();
+  paintDemos();
+  paintThreads();
+}
+
+function paintPages() {
+  el("pages").textContent = "";
+
+  for (const page of PAGES) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+
+    button.type = "button";
+    button.innerHTML = "<b></b><span></span>";
+    button.querySelector("b").textContent = page.name;
+    button.querySelector("span").textContent = page.hint;
+    button.setAttribute("aria-current", String(currentPage?.id === page.id));
+    button.addEventListener("click", () => openPage(page));
+
+    item.appendChild(button);
+    el("pages").appendChild(item);
+  }
+}
 
 /* ------------------------------------------------------------------ the rail */
 
@@ -241,6 +296,9 @@ function startThread(demo) {
 
 function openThread(thread) {
   current = thread;
+  currentPage = null;
+  el("composer").hidden = false;
+  el("messages").classList.remove("reading");
   el("thread-title").textContent = thread.demo.name;
   el("thread-blurb").textContent = thread.demo.blurb;
   el("input").placeholder = thread.demo.placeholder;
@@ -252,6 +310,7 @@ function openThread(thread) {
     el("input").value = "";
   }
 
+  paintPages();
   paintDemos();
   paintThreads();
   paintMessages();
@@ -1299,4 +1358,5 @@ el("composer").addEventListener("submit", (event) => {
   submit(input.value.trim());
 });
 
+paintPages();
 openThread(startThread(DEMOS[0]));

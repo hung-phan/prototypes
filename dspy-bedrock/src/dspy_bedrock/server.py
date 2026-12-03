@@ -40,6 +40,7 @@ from fastapi.staticfiles import StaticFiles
 
 from dspy_bedrock.a2ui_render import Surface, SurfaceError, resolve
 from dspy_bedrock.a2ui_ui import A2uiTriage, surface_to_agui, triage_to_surface
+from dspy_bedrock.architecture import describe
 from dspy_bedrock.compose import (
     STREAMED_FIELDS,
     Composer,
@@ -403,6 +404,15 @@ def build_app(
     @app.get("/")
     async def console() -> FileResponse:
         return FileResponse(WEB / "index.html")
+
+    @app.get("/architecture")
+    async def architecture() -> dict[str, Any]:
+        """What the explainer page renders, read off the code rather than typed beside it.
+
+        A page describing a system is the thing most likely to rot, so its counts and
+        names come from here and here reads the real objects.
+        """
+        return describe()
 
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:

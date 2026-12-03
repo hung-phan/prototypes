@@ -611,3 +611,105 @@ code {
   .caret { animation: none; }
   button { transition: none; }
 }
+
+/* ------------------------------------------------- the explainer pages
+
+   Reading, not operating: one column at a comfortable measure, generous space above a
+   heading and tight below it, and the diagrams drawn in the page's own tokens so they
+   theme with everything else. */
+
+.messages.reading { padding: 0 28px 28px; }
+
+.explainer {
+  max-width: 74ch;
+  margin: 0 auto;
+  padding-top: 8px;
+}
+.explainer h2 {
+  margin: 0 0 10px;
+  font-size: 26px;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+.explainer h3 {
+  margin: 40px 0 10px;
+  font-size: 15px;
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+.explainer p { margin: 0 0 13px; max-width: 68ch; }
+.explainer p.lede { font-size: 17px; color: var(--text-dim); margin-bottom: 26px; }
+
+.diagram {
+  display: block;
+  width: 100%;
+  height: auto;
+  margin: 10px 0 30px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--rail);
+  padding: 4px;
+}
+.dbox { fill: var(--bg); stroke: var(--line); stroke-width: 1; }
+.dbox.ghost { fill: var(--line-soft); stroke: var(--line); stroke-dasharray: 4 3; }
+.dlabel {
+  fill: var(--text);
+  font-family: Archivo, system-ui, sans-serif;
+  font-size: 13px;
+}
+.dlabel.strong { font-weight: 650; }
+.dlabel.dim { fill: var(--text-dim); font-size: 12px; }
+.darrow { stroke: var(--text-faint); stroke-width: 1.4; }
+.dhead { fill: none; stroke: var(--text-faint); stroke-width: 1.4; }
+.dbracket { fill: none; stroke: var(--line); stroke-width: 1.2; }
+
+.facts-table {
+  width: 100%;
+  margin: 0 0 14px;
+  border-collapse: collapse;
+  font-size: 13px;
+  text-align: left;
+}
+.facts-table th {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+}
+.facts-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--line-soft);
+  vertical-align: top;
+}
+.facts-table tr:last-child td { border-bottom: none; }
+.facts-table td:first-child { white-space: nowrap; font-weight: 600; }
+
+.name-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 0 8px;
+  padding: 0;
+  list-style: none;
+}
+.name-chips li {
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-pill);
+  background: var(--panel);
+  font-size: 12px;
+  color: var(--text-dim);
+}
+
+.rail .pages button b { font-weight: 600; }
+
+@media (max-width: 760px) {
+  .messages.reading { padding: 0 18px 22px; }
+  .explainer h2 { font-size: 22px; }
+  .facts-table { font-size: 12px; }
+  .facts-table td:first-child { white-space: normal; }
+}
