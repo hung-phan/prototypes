@@ -62,12 +62,9 @@ checklist for this particular answer. **Streaming answer** beside **LangGraph** 
 streaming one: the streamed route's events spread over a second or two, the graph's all
 land at once, because a graph node reports when it finishes rather than as it generates.
 
-The composed route runs on a stronger model (`config.COMPOSE_MODEL_ID`) with a larger
-token budget, and pins its own adapter. All three are properties of the route, not
-preferences:
+The composed route raises its token budget (`config.COMPOSE_MAX_TOKENS`) and pins its
+own adapter. Both are properties of the route, not preferences:
 
-- a small model produces a valid surface full of generic values (`Deploy ID: 12345`),
-  which reads as a mock rather than a console;
 - 1024 tokens truncates a composed surface mid-block;
 - **the adapter is a request count.** Bedrock refuses litellm's native structured
   output for the composing model, so DSPy's *default* adapter spends two requests per
@@ -212,7 +209,7 @@ reason.
 
 ## Verified against real Bedrock
 
-Run by hand against a real Bedrock account (`us.amazon.nova-lite-v1:0`, `us-west-2`,
+Run by hand against a real Bedrock account (`us.anthropic.claude-opus-4-8`, `us-west-2`,
 credentials from an `AWS_PROFILE`). All of this ran live, not against fakes:
 
 - all three LM routes returned real completions
@@ -329,7 +326,7 @@ Three routes work instead:
 ```python
 # the recommended route - this is the whole thing
 dspy.LM(
-    "bedrock/amazon.nova-lite-v1:0",
+    "bedrock/us.anthropic.claude-opus-4-8",
     engine="litellm",
     aws_region_name=...,
     aws_profile_name=...,
@@ -499,6 +496,22 @@ one it can actually use. Override per call with `model_id=`, or
 A leftover `BEDROCK_MODEL_ID` in your shell now has no effect at all; there is a test
 pinning that, because a stale value silently taking effect is the failure worth
 preventing.
+
+## Two things the model choice forces
+
+**`temperature` is not set.** The newer Anthropic models deprecate it outright — Bedrock
+Converse answers *"`temperature` is deprecated for this model"* to any explicit value,
+and litellm accepts only `1`. So a default of `0.0` does not merely reduce variety, it
+makes the model unusable on both routes. The factories take `temperature: float | None =
+None` and pass it through; `dspy.LM` already treats `None` as unset, so nothing reaches
+the provider unless a caller asks for a value. `engine.py` omits it from
+`inferenceConfig` on the same condition.
+
+**The sub-model is deliberately not the main one.** `SUB_MODEL_ID` carries RLM
+sub-queries and GEPA reflection, where GEPA's `auto_budget` resolves to hundreds of
+program runs, so it stays on Sonnet. `haiku-5-5` was tried and rejected: it answers in
+prose and omits the adapter's field markers, which surfaces as an `AdapterParseError`
+rather than as a bad answer.
 
 ## Constraints worth knowing
 
