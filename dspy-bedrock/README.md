@@ -3,14 +3,20 @@
 A prototype answering one question: **can DSPy 3.5 + LangGraph + Bedrock + AG-UI be
 assembled into a streaming agent architecture, and what does each piece cost?**
 
-Python 3.14, DSPy 3.5.0, LangGraph 1.2, AG-UI 1.0, A2UI 1.0. 155 tests that need no
-AWS and cost nothing — **plus a live walkthrough against real Bedrock** (see below).
+Python 3.14, DSPy 3.5.0, LangGraph 1.2, AG-UI 1.0, A2UI 1.0. 242 tests that need no
+AWS and cost nothing, at 100% statement and branch coverage of `src/` — **plus a live
+walkthrough against real Bedrock** (see below).
 
 ```sh
 make install
-make check      # lint + types + tests
+make check      # lint + types + tests + coverage gate
 make demo       # needs .env; costs real Bedrock calls
 ```
+
+CI runs the same gate. `fail_under` is 95 rather than 100 deliberately: a gate at the
+exact current number makes one defensive line a build failure, and that pressure is
+what produces test-only seams. `demo.py` is omitted from the measurement — it only
+sequences calls into the measured modules and every step needs live Bedrock.
 
 ## Verified against real Bedrock
 
@@ -44,6 +50,64 @@ judges.** An LLM reading 37k tokens approximates; it does not calculate.
 `Flex` also ran live and matched the deterministic parser on all three invoice footers,
 including the European `1.234,56` convention. `named_predictors()` is empty — there is
 no prompt to tune, because the implementation *is* the code.
+
+### Agents need no provider tool API at all
+
+The sharpest *architectural* result, and the one that makes the missing native Bedrock
+provider survivable. `engine.py` refuses `request.tools` outright — it maps none of
+Bedrock's `toolConfig`. That would make it useless for agents if DSPy drove tools
+through the provider's tool API. It does not:
+
+```
+$ uv run python examples/react_tools.py
+answer:   3490000      expected: 3490000
+tools actually called (5):
+  population('Paris')  population('Lyon')  population('Marseille')
+  add(2100000.0, 520000.0)  add(2620000.0, 870000.0)
+
+LM calls in the loop: 4
+  request[0].tools = ()   request[1].tools = ()
+  request[2].tools = ()   request[3].tools = ()
+=> every call carried zero provider tools.
+```
+
+DSPy serialises the tool definitions into the **prompt text** and the model answers
+with a `tool_calls` block the adapter parses back out. Termination is a synthetic
+`submit` tool that ReAct injects. So a thin engine that can only send and receive text
+runs `ReAct`, `RLM` and `Flex` — provider tool support is not on the critical path.
+
+The trade is real: no provider-side schema enforcement, so a malformed `args` object is
+caught by DSPy's parser *after* the tokens are spent. The live run above shows it
+happening — turn 3's thought begins *"There was an error because the 'submit' tool
+expects the 'answer' to be…"* and ReAct recovers on the next turn. Good trade for a
+small tool surface; the thing to measure with dozens of strict schemas.
+
+`tests/test_react_tools.py` pins `request.tools == ()`, because the engine's refusal is
+only safe for as long as that holds.
+
+### ReAct changed shape in 3.5
+
+Two breaks for code migrating from earlier DSPy:
+
+- `ReAct` is now **one** predictor emitting `next_thought: Reasoning` and
+  `tool_calls: ToolCalls`. There is no second `extract` predictor to reach for.
+- the result carries `history` (a `dspy.History`) and `termination_reason`. It does
+  **not** carry `trajectory` — `result.trajectory` raises `AttributeError`.
+
+### The async engine is really concurrent
+
+`AsyncBedrockConverseEngine` hands a blocking boto3 call to `asyncio.to_thread`, which
+could easily have been async-looking but serial. It is not: five gathered `acall`s
+finish in about the time one takes, and `tests/test_concurrency.py` asserts observed
+overlap rather than elapsed time so it cannot flake on a loaded CI box.
+
+Two limits are pinned there too. Cancelling the await frees the caller but **does not**
+abort the in-flight request — `to_thread` cannot interrupt blocking boto3, so the
+tokens are still spent. And one engine with one boto3 client is safe under
+`dspy.Parallel`'s threads, which matters because the optimizers drive the sync engine.
+
+Multi-turn `dspy.History` and `dspy.Refine` both work over this engine unchanged; the
+engine accepts only `user`/`assistant` turns and DSPy never asks for more.
 
 ### Two gotchas found only by running it
 

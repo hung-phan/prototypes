@@ -1,0 +1,110 @@
+"""The AG-UI server's bind guard and question extraction.
+
+The bind guard is the only thing standing between an unauthenticated endpoint and the
+network, so its branches are covered individually rather than by one happy-path test.
+tests/test_streaming_agui.py already covers the SSE endpoint and the plain
+loopback/non-loopback decision; these are the branches it does not reach.
+"""
+
+import pytest
+from ag_ui.core import AssistantMessage, RunAgentInput, TextPart, UserMessage
+
+from dspy_bedrock import server
+from dspy_bedrock.server import _is_loopback, _question_from, serve
+
+
+def run_input(messages) -> RunAgentInput:
+    return RunAgentInput(thread_id="t", run_id="r", messages=messages)
+
+
+def user(content, index: int = 0) -> UserMessage:
+    return UserMessage(id=f"u{index}", role="user", content=content)
+
+
+@pytest.mark.parametrize(
+    "host",
+    [
+        "evil.example.com",
+        "example.com",
+        "not-an-ip",
+        "",
+        "127.0.0.1.evil.com",
+    ],
+)
+def test_a_hostname_is_never_treated_as_loopback(host):
+    """ip_address() raises on a name, and the except branch must answer False. Were it
+    to answer True, any resolvable name would open the endpoint to the network."""
+    assert _is_loopback(host) is False
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "127.0.0.2", "::1", "localhost"])
+def test_loopback_forms_are_recognised(host):
+    assert _is_loopback(host) is True
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::", "10.0.0.5", "192.168.1.9"])  # noqa: S104
+def test_serve_refuses_every_routable_bind(host):
+    with pytest.raises(ValueError, match="no authentication"):
+        serve(host=host)
+
+
+def test_serve_refuses_before_importing_or_configuring_anything(monkeypatch):
+    started = []
+    monkeypatch.setattr(server, "build_app", lambda *a, **k: started.append("build_app"))
+
+    with pytest.raises(ValueError, match="refusing to bind"):
+        serve(host="0.0.0.0")  # noqa: S104
+
+    assert started == []
+
+
+def test_serve_starts_uvicorn_on_an_accepted_host(monkeypatch):
+    calls = {}
+
+    def fake_run(app, host, port):
+        calls.update(host=host, port=port, app=app)
+
+    monkeypatch.setattr("uvicorn.run", fake_run)
+    monkeypatch.setattr("dspy_bedrock.lm.configure", lambda: None)
+
+    serve(host="127.0.0.1", port=9999)
+
+    assert calls["host"] == "127.0.0.1"
+    assert calls["port"] == 9999
+    assert calls["app"] is not None
+
+
+def test_the_last_user_message_wins():
+    messages = [
+        user("first", 1),
+        AssistantMessage(id="a1", role="assistant", content="ignored"),
+        user("second", 2),
+    ]
+
+    assert _question_from(run_input(messages)) == "second"
+
+
+@pytest.mark.parametrize(
+    "messages",
+    [
+        [],
+        [AssistantMessage(id="a1", role="assistant", content="only an assistant turn")],
+        [user("")],
+        [user("   ")],
+        # multimodal content is a list of parts, so isinstance(str) declines it
+        [user([TextPart(type="text", text="a picture followed")])],
+    ],
+)
+def test_an_unusable_message_list_falls_back_instead_of_raising(messages):
+    """A client may legitimately open a run with no usable user turn; the endpoint
+    must still produce a prompt rather than 500."""
+    assert _question_from(run_input(messages)) == "What should I ask you?"
+
+
+def test_an_object_with_no_role_is_skipped_rather_than_crashing():
+    """_question_from reads role and content with getattr defaults; AG-UI message
+    unions change between SDK versions, so an unrecognised entry must not raise."""
+    run = run_input([user("kept")])
+    object.__setattr__(run, "messages", [object(), *run.messages])
+
+    assert _question_from(run) == "kept"

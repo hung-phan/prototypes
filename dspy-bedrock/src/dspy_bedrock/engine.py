@@ -32,7 +32,6 @@ from botocore.exceptions import (
 from dspy import lm15
 from dspy._vendor.lm15.types import StreamEvent
 
-# Bedrock's stopReason vocabulary -> lm15's FinishReason vocabulary.
 _FINISH_REASONS: dict[str, lm15.FinishReason] = {
     "end_turn": "stop",
     "stop_sequence": "stop",
@@ -42,12 +41,10 @@ _FINISH_REASONS: dict[str, lm15.FinishReason] = {
     "guardrail_intervened": "content_filter",
 }
 
-# Config fields Bedrock's inferenceConfig covers. Anything else must be refused.
 _SUPPORTED = frozenset({"max_tokens", "temperature", "top_p", "stop"})
 
 
 def _client(profile: str, region: str, timeout: int):
-    # Session resolves credentials from the named profile; no keys are read here.
     session = boto3.Session(profile_name=profile, region_name=region)
 
     return session.client(
@@ -94,17 +91,12 @@ def _to_converse(request: lm15.Request) -> dict[str, Any]:
                 f"Converse accepts only user and assistant turns, got {message.role!r}"
             )
 
-        # checking message.text alone is not enough: it is the aggregate, so a message
-        # mixing a TextPart with an ImagePart passes that check and then has no .text
-        # on the image part
+        # must check the parts, not message.text: text is the aggregate
         if not all(isinstance(part, lm15.TextPart) for part in message.parts):
             raise lm15.UnsupportedFeatureError(
                 "only text parts are supported; this engine refuses media rather than "
                 "silently dropping it"
             )
-
-        if message.text is None:
-            raise lm15.UnsupportedFeatureError("only text messages are supported")
 
         messages.append(
             {
@@ -324,7 +316,6 @@ class AsyncBedrockConverseEngine:
         iterator = await asyncio.to_thread(lambda: iter(self._sync.stream(request)))
 
         def pull() -> StreamEvent | None:
-            # None marks exhaustion: StopIteration cannot cross a thread boundary
             return next(iterator, None)
 
         while (event := await asyncio.to_thread(pull)) is not None:
