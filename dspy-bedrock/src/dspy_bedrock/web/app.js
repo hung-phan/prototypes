@@ -59,8 +59,9 @@ const DEMOS = [
       "The model answers as the console's own backend — inventing coherent readings, "
       + "commits and timestamps — and chooses which components carry them. Its output "
       + "type is a discriminated union, so pydantic rejects a block that is not in the "
-      + "catalog before any UI is built. One Bedrock call, so the surface lands at once "
-      + "rather than progressively.",
+      + "catalog before any UI is built. The surface is built as it arrives: the "
+      + "model streams its blocks as JSON, and each one is mapped and placed the moment "
+      + "its closing brace lands. Nothing is delayed - the pacing is the model's.",
     placeholder: "Ask the console something…",
     seed: "Checkout has been failing for EU customers for about 20 minutes. Card "
       + "payments only. What do we know and what should I do?",
@@ -949,6 +950,92 @@ function renderSurface(body, value) {
   return refused;
 }
 
+/* ------------------------------------------- the progressively built surface */
+
+// The whole-surface path draws a finished tree. This one is handed one block at a time
+// and appends it, which is what A2UI's flat id-referencing list is for: a component can
+// be placed before the tree it belongs to exists.
+function openSurface(body, value, live) {
+  for (const node of [...body.querySelectorAll(".a2ui-waiting")]) node.remove();
+
+  const wrap = document.createElement("div");
+  const bar = document.createElement("div");
+  const inner = document.createElement("div");
+  const column = document.createElement("div");
+
+  wrap.className = "surface";
+  bar.className = "surface-bar";
+  bar.innerHTML = "<span>A2UI surface</span><em></em>";
+  bar.querySelector("em").textContent = "streaming…";
+  inner.className = "surface-body";
+  column.className = "a2ui-col";
+
+  if (str(value.header)) {
+    const header = document.createElement("p");
+    const rule = document.createElement("hr");
+
+    header.className = "a2ui-text caption source";
+    header.textContent = str(value.header);
+    rule.className = "a2ui-div";
+    column.append(header, rule);
+  }
+
+  inner.appendChild(column);
+  wrap.append(bar, inner);
+  body.appendChild(wrap);
+
+  live.wrap = wrap;
+  live.bar = bar.querySelector("em");
+  live.column = column;
+  live.components = 0;
+  live.types = new Set();
+}
+
+function appendBlock(value, live) {
+  if (!live.column) return;
+
+  const components = Array.isArray(value.components) ? value.components : [];
+  let tree;
+
+  try {
+    tree = resolve(components, str(value.root));
+  } catch (error) {
+    return;
+  }
+
+  const node = draw(tree, 1, live.refused, live.gated);
+
+  // one authored moment: a block fades up from where it lands, so the eye follows the
+  // surface being built rather than being yanked to a finished one
+  node.classList?.add("a2ui-arriving");
+  live.column.appendChild(node);
+
+  live.components += components.length;
+  for (const entry of components) live.types.add(entry.component);
+  live.bar.textContent = `${live.components} components · ${live.types.size} types`;
+  el("messages").scrollTop = el("messages").scrollHeight;
+}
+
+function closeSurface(value, live) {
+  if (!live.wrap) return;
+
+  live.bar.textContent =
+    `${live.components} components · ${live.types.size} types · ${value.blocks} blocks`;
+
+  for (const [label, items, kind] of [
+    ["neutralised", live.refused, "surface-refused"],
+    ["rendered, but a click is confirmed first", live.gated, "surface-gated"],
+  ]) {
+    if (!items.length) continue;
+
+    const ledger = document.createElement("p");
+
+    ledger.className = kind;
+    ledger.textContent = `${label}: ${[...new Set(items)].join(", ")}`;
+    live.wrap.appendChild(ledger);
+  }
+}
+
 /* ------------------------------------------------------------------ the run */
 
 // A click is a new turn, not a local state change: the surface said "acknowledge", so
@@ -975,7 +1062,7 @@ async function send(text) {
     const wait = document.createElement("p");
 
     wait.className = "a2ui-waiting";
-    wait.textContent = "composing the surface — one call, a stronger model, ~20-30s…";
+    wait.textContent = "composing — the first block lands as soon as its JSON closes…";
     body.appendChild(wait);
   }
 
@@ -983,6 +1070,7 @@ async function send(text) {
   const stamp = () => ((performance.now() - started) / 1000).toFixed(2) + "s";
   const blocks = new Map();
   const labels = new Map();
+  const live = { refused: [], gated: [] };
 
   const response = await fetch(demo.path, {
     method: "POST",
@@ -1034,7 +1122,7 @@ async function send(text) {
         }
 
         if (event && typeof event === "object") {
-          consume(event, body, blocks, labels, stamp);
+          consume(event, body, blocks, labels, stamp, live);
         }
       }
     }
@@ -1043,7 +1131,7 @@ async function send(text) {
   dropCaret();
 }
 
-function consume(event, body, blocks, labels, stamp) {
+function consume(event, body, blocks, labels, stamp, live) {
   const type = String(event.type || "");
 
   note(type, prettyType(type), stamp());
@@ -1080,6 +1168,13 @@ function consume(event, body, blocks, labels, stamp) {
     block.append(document.createTextNode(String(event.delta || "")));
     block.appendChild(caret());
     el("messages").scrollTop = el("messages").scrollHeight;
+  } else if (type === "CUSTOM" && event.name === "a2ui.surface.open") {
+    dropCaret();
+    openSurface(body, event.value || {}, live);
+  } else if (type === "CUSTOM" && event.name === "a2ui.surface.block") {
+    appendBlock(event.value || {}, live);
+  } else if (type === "CUSTOM" && event.name === "a2ui.surface.close") {
+    closeSurface(event.value || {}, live);
   } else if (type === "CUSTOM" && event.name === "a2ui.surface") {
     dropCaret();
 

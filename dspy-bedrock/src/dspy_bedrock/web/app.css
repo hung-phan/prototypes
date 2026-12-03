@@ -487,6 +487,17 @@ code {
   color: var(--accent);
 }
 .a2ui-waiting { margin: 0; font-size: 14px; color: var(--text-dim); }
+
+/* the one authored moment on the page: a block fades up where it lands, so the eye
+   follows the surface being assembled instead of being yanked to a finished one */
+@keyframes a2ui-arrive {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+.a2ui-arriving { animation: a2ui-arrive 0.42s var(--ease) both; }
+@media (prefers-reduced-motion: reduce) {
+  .a2ui-arriving { animation: none; }
+}
 .surface-refused, .surface-gated {
   margin: 0;
   padding: 9px 14px;

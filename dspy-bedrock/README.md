@@ -48,7 +48,7 @@ talking to:
 
 | Demo | Route | What it shows |
 |---|---|---|
-| Model-composed surface | `POST /compose` | **the model picks the components**, from a closed union, answering as the console's own backend |
+| Model-composed surface | `POST /compose` | **the model picks the components** and they **arrive one at a time**, each drawn as its JSON closes |
 | Component gallery | `POST /gallery` | every component in the catalog, same mapping, no model in the loop |
 | Incident triage | `POST /a2ui` | DSPy fills a typed signature; **your code** maps it to A2UI components |
 | Prompt injection | `POST /a2ui` | the same run with four hostile components spliced in, and what survives |
@@ -83,6 +83,47 @@ and keeps the words. Interpreting them as HTML would reopen exactly the hole
 Vanilla HTML/CSS/JS from the same FastAPI app, no build step, no runtime CDN fetch, font
 self-hosted, same origin so no CORS. The browser is the AG-UI client: it parses the SSE
 itself and resolves A2UI's flat id-referencing component list into DOM.
+
+### The composed surface is built as it arrives
+
+`POST /compose` is a **second, different translation of the same DSPy stream**. The
+other routes turn field tokens into AG-UI text messages; this one turns them into A2UI
+components. Both sit on `stream_module`, which is the point: the protocol carries either.
+
+The model streams `blocks` as JSON text, so a block is only safe to draw once its
+closing brace has arrived. `compose.complete_objects` scans the growing buffer for whole
+objects (respecting strings, so a `{` or `"` inside a block's text cannot close it
+early), each one is validated against the `Block` union, mapped to components, and sent
+as its own fragment. Measured on a real run:
+
+```
+ 0.12s  RUN_STARTED
+ 4.58s  OPEN   header='critical · cloudwatch, deploy-log, error-tracker, …'
+ 4.58s  block  0 heading     1 components  root=b0
+ 6.93s  block  1 prose       1 components  root=b1
+ 7.43s  block  2 gauge       3 components  root=b2
+ 9.28s  block  3 facts      16 components  root=b3
+      … through to …
+15.79s  block  9 reply       1 components  root=b9
+15.82s  CLOSE  blocks=10 refused=[]
+```
+
+**Nothing is delayed or timed.** The pacing is the model's: a block appears exactly when
+its brace does. Each fragment is independently resolvable from its own root id, which is
+what lets the client draw it on arrival — and fragment ids are re-prefixed (`b0__text_1`,
+`b1__text_1`) because the builder always names a tree's root `root`, so without that,
+block 2 would overwrite block 1's nodes.
+
+Two consequences worth knowing:
+
+- **This path is more tolerant than DSPy's.** A fragment only needs itself to be valid;
+  DSPy's final parse needs *every* block valid to build the `Prediction`. So a surface
+  can be drawn that the `Prediction` cannot represent. When that happens the run closes
+  with the reason in `incomplete` rather than discarding what was already drawn — but
+  only if blocks were drawn. A stream that dies before the first one still reports
+  `RUN_ERROR`, because there is nothing to have earned the tolerance.
+- **The snapshot still carries the whole result.** Tokens are for drawing; a client
+  never has to rebuild the answer by concatenating them.
 
 ### Threads remember, and the client is the memory
 
@@ -417,7 +458,8 @@ choosing them for it.
 
 A2UI serialises to a **flat, id-referencing component list**, not a nested tree. That
 is what makes progressive rendering possible: a renderer places each component as it
-arrives.
+arrives — and `POST /compose` is where that claim is cashed rather than repeated. See
+below.
 
 Verified against real Bedrock — DSPy filled the fields, this code built the surface:
 

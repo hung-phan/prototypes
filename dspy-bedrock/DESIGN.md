@@ -112,8 +112,12 @@ Five sizes and no others; `tabular-nums` is global so the event timings align.
 - **`.events li`** — one row per event, with elapsed time and a `×N` pill when
   consecutive identical events are grouped. Grouping is why the header counts both
   events and rows.
-- **`.caret`** — a 2px accent bar at the live edge of streaming text; the only
-  animation on the page, and it stops under `prefers-reduced-motion`.
+- **`.caret`** — a 2px accent bar at the live edge of streaming text.
+- **`.a2ui-arriving`** — a block of a composed surface fades up 6px where it lands, so
+  the eye follows the surface being assembled rather than being yanked to a finished
+  one. These two are the only animation on the page, and both stop under
+  `prefers-reduced-motion`. The motion is not decoration here: it is the only cue that
+  distinguishes a surface still arriving from one that is complete.
 
 ## The rules that are not style rules
 
@@ -143,6 +147,18 @@ Two ledger lines sit under a surface, and they are not the same claim.
 `.surface-refused` (accent) is what was neutralised; `.surface-gated` (dim) is what
 rendered normally but will ask before acting. Collapsing them would either cry wolf
 about a legitimate link or stay quiet about a hostile one.
+
+### A surface arriving is a different state from a surface finished
+
+The composed route appends blocks as they stream, so the surface has a visible
+in-progress state that nothing else on the page has. Three things carry it, and none is
+a spinner: the bar counts up (`18 components · 3 types` becoming `64 components · 10
+types · 11 blocks` at close), each block fades up as it lands, and the composer's send
+button stays disabled. A spinner would say "wait"; these say "this is being built, and
+here is how much of it exists".
+
+The shell is created on `open` and never torn down and rebuilt, so nothing already drawn
+moves when the next block arrives.
 
 ### Icons are drawn, and media ships on the page's own ground
 
