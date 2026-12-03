@@ -43,8 +43,40 @@ thread in the middle, the AG-UI event stream on the right.
 └────────────────┴───────────────────────────────────┴────────────────────────┘
 ```
 
-Eight demos, each a different path through the stack and each a thread you can keep
-talking to:
+The rail has two sections. **How it works** holds four explainer pages — diagrams and
+prose, no model in the loop — and **Demos** holds eight runs you can keep talking to.
+
+### The explainer describes the running app, not a snapshot of it
+
+A page explaining a system is the thing most likely to rot: prose about code drifts the
+moment the code moves, and a diagram claiming "18 components" is a lie as soon as
+someone adds a nineteenth. So every count, name, route and model on those pages comes
+from `GET /architecture`, which reads the real objects — `RENDERABLE`, the `Block`
+union, `FUNCTIONS`, the model ids. The prose stays prose, because explaining *why* is
+not something code can report; the facts it hangs on do not.
+
+| page | what it covers |
+|---|---|
+| The three protocols | what DSPy, A2UI and AG-UI each decide, and why they stack |
+| One run, end to end | how a composed surface is built while it arrives |
+| What stays closed | the five gates, including the one that shipped wrong |
+| What this prototype found | the DSPy 3.5 facts that cost real time to learn |
+
+Diagrams are authored inline SVG in the page's own tokens — so they theme with
+everything else, ship no build step, and need no runtime fetch. A generated diagram tool
+would have produced a prettier standalone page in a different visual world; this one has
+to live inside the console.
+
+Two tests there are worth more than the rest put together. `RENDERABLE` and the handled
+action list exist **twice, once per language** — a Python literal and a JavaScript one —
+and nothing but a test stops them drifting. If the Python set grows and the JavaScript
+one does not, the server happily validates a surface the client then refuses, and the
+refusal looks like a bug in the model. Both tests were confirmed to fail when the sets
+are deliberately diverged, because a drift test that cannot fail is decoration.
+
+### The eight demos
+
+Each is a different path through the stack and a thread you can keep talking to:
 
 | Demo | Route | What it shows |
 |---|---|---|
@@ -469,7 +501,8 @@ src/dspy_bedrock/
   compose.py     the model-composed surface: block union, mapping, url gates
   scenarios.py   the RLM corpus and the Flex footers, shared with the examples
   showcase.py    the RLM and Flex demos, scored against a known answer
-  web/           the console: index.html, app.css, app.js, self-hosted font
+  architecture.py what the explainer renders, read off the code
+  web/           the console: index.html, app.css, app.js, explain.js, font
   web/sample/    the gallery's Image/Video/AudioPlayer sources
 examples/
   rlm_large_context.py       RLM: code narrows, sub-LLM judges

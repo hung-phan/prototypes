@@ -119,6 +119,24 @@ Five sizes and no others; `tabular-nums` is global so the event timings align.
   `prefers-reduced-motion`. The motion is not decoration here: it is the only cue that
   distinguishes a surface still arriving from one that is complete.
 
+## Reading is a different mode from operating
+
+The console is **Operate**: scanability and precision, brand in the details. The
+explainer pages are **Read**, and they are laid out accordingly — one column at a
+comfortable measure (`74ch` for the article, `68ch` for body copy), generous space above
+a heading and tight below it, and no three-pane scanning. The composer is hidden there,
+because there is nothing to send, and the inspector says so rather than sitting empty.
+
+Diagrams are authored inline SVG using the page's own tokens (`.dbox`, `.dlabel`,
+`.darrow`), so they re-theme with everything else and ship no build step or runtime
+fetch. They are drawn as vertical pipelines rather than swimlanes: the first attempt at
+a three-lane sequence diagram put every label in the first lane and left two lanes
+empty, which looked like a diagram and communicated nothing.
+
+**No count on those pages is typed by hand.** They come from `GET /architecture`, which
+reads the real objects. A number in the markup is a lie waiting to happen, and a test
+asserts the script fetches rather than hardcodes.
+
 ## The rules that are not style rules
 
 `RENDERABLE` in `web/app.js` is the whole A2UI 1.0 basic catalog — 18 drawable
