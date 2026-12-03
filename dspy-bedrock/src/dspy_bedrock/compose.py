@@ -22,14 +22,17 @@ to a host of someone else's choosing - ``Link.url`` is validated to http(s) here
 confirmed by the human in the client rather than auto-navigated.
 """
 
+import json
 import re
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import Annotated, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
 from urllib.parse import urlparse
 
 import dspy
 from a2ui.builder import v1_0 as ui
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 # What a button may ask the client to do. Closed on purpose: see the module docstring.
 Function = Literal[
@@ -529,7 +532,272 @@ def _block_to_component(block: Block) -> ui.ComponentBuilderNode | None:
         case Split():
             return ui.Divider()
 
-    return None
+
+# -------------------------------------------------- progressive rendering
+
+# Where a fragment's components hang. The client makes this Column once, on open, and
+# every block that arrives is appended to it.
+STREAM_ROOT = "stream"
+
+_REF_KEYS = ("child", "trigger", "content")
+
+
+def complete_objects(text: str, start: int = 0) -> tuple[list[str], int]:
+    """Pull whole JSON objects out of a partially-arrived array.
+
+    The model streams ``blocks`` as JSON text, so a block is only safe to render once
+    its closing brace has arrived. Returns the objects that completed after ``start``
+    and the offset to resume from, so a caller can feed the same growing buffer again.
+
+    Brace counting has to respect strings: a block whose text contains ``{`` or ``"``
+    would otherwise either close early or never close.
+    """
+    objects: list[str] = []
+    depth = 0
+    in_string = False
+    escaped = False
+    opened_at: int | None = None
+    consumed = start
+
+    for index in range(start, len(text)):
+        char = text[index]
+
+        if in_string:
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif char == '"':
+                in_string = False
+
+            continue
+
+        if char == '"':
+            in_string = True
+        elif char == "{":
+            if depth == 0:
+                opened_at = index
+
+            depth += 1
+        elif char == "}":
+            depth -= 1
+
+            if depth == 0 and opened_at is not None:
+                objects.append(text[opened_at : index + 1])
+                opened_at = None
+                consumed = index + 1
+
+    return objects, consumed
+
+
+def _reprefix(components: list[dict[str, Any]], prefix: str) -> list[dict[str, Any]]:
+    """Rename every id in a one-block tree so fragments cannot collide.
+
+    Each fragment is built as its own ComponentTree, and the builder always names the
+    root ``root`` - so without this, block 2's ``root__text_1`` would overwrite block
+    1's and the client would resolve the wrong node.
+    """
+
+    def renamed(identifier: str) -> str:
+        return (
+            prefix + identifier[len("root") :]
+            if identifier.startswith("root")
+            else identifier
+        )
+
+    out = []
+
+    for entry in components:
+        copied = dict(entry)
+
+        if isinstance(copied.get("id"), str):
+            copied["id"] = renamed(copied["id"])
+
+        for key in _REF_KEYS:
+            if isinstance(copied.get(key), str):
+                copied[key] = renamed(copied[key])
+
+        if isinstance(copied.get("children"), list):
+            copied["children"] = [
+                renamed(c) if isinstance(c, str) else c for c in copied["children"]
+            ]
+
+        if isinstance(copied.get("tabs"), list):
+            copied["tabs"] = [
+                {**tab, "child": renamed(tab["child"])}
+                if isinstance(tab, dict) and isinstance(tab.get("child"), str)
+                else tab
+                for tab in copied["tabs"]
+            ]
+
+        out.append(copied)
+
+    return out
+
+
+def block_fragment(block: Block, index: int) -> tuple[list[dict[str, Any]], str] | None:
+    """One block as a self-contained component list, plus the id of its own root.
+
+    This is what A2UI's flat id-referencing list is *for*: the client can place a
+    component the moment it arrives instead of waiting for a whole tree.
+    """
+    component = _block_to_component(block)
+
+    if component is None:
+        return None
+
+    prefix = f"b{index}"
+    tree = ui.ComponentTree(surface_id=prefix, root=component)
+
+    return _reprefix(json.loads(tree.to_json()), prefix), prefix
+
+
+BLOCK_ADAPTER: TypeAdapter[Block] = TypeAdapter(Block)
+
+
+@dataclass(frozen=True)
+class _Failure:
+    """A stream error carried as a value, so the loop can finish what it drew."""
+
+    error: BaseException
+
+
+async def _tolerated(stream: AsyncIterator[Any]) -> AsyncIterator[Any]:
+    """Turn a mid-stream exception into a final ``_Failure`` item."""
+    iterator = stream.__aiter__()
+
+    while True:
+        try:
+            yield await iterator.__anext__()
+        except StopAsyncIteration:
+            return
+        except Exception as error:
+            yield _Failure(error)
+
+            return
+
+
+STREAMED_FIELDS = (("", "severity"), ("", "source"), ("", "blocks"))
+
+
+async def stream_fragments(stream: AsyncIterator[Any]) -> AsyncIterator[tuple[str, dict]]:
+    """Field tokens in, component fragments out.
+
+    The other translation in this prototype turns DSPy's token stream into AG-UI text
+    messages. This one turns it into A2UI components, which is what the flat
+    id-referencing list exists for: a client can place a component the moment it
+    arrives rather than waiting for the tree. Nothing here is timed or delayed - a
+    block appears exactly when its closing brace does.
+
+    Yields ``(kind, payload)`` and leaves the AG-UI framing to the caller, so this
+    module keeps knowing about blocks and the server keeps knowing about events.
+
+    ``severity`` and ``source`` precede ``blocks`` in the signature, so the header is
+    already complete by the time the first block closes.
+    """
+    text = {"severity": "", "source": "", "blocks": ""}
+    consumed = 0
+    index = 0
+    opened = False
+    refused: list[str] = []
+    incomplete = ""
+
+    async for chunk in _tolerated(stream):
+        if isinstance(chunk, _Failure):
+            # DSPy's final parse of the whole field is stricter than this loop: it needs
+            # EVERY block valid to build the Prediction, while a fragment only needs
+            # itself. So a surface can be drawn that the Prediction cannot represent.
+            # Downgrading that to a note is only honest because blocks did arrive - if
+            # none had, the caller gets the exception and reports RUN_ERROR.
+            # `index`, not `opened`: the shell is announced as soon as any object
+            # closes, but the tolerance is earned by having DRAWN something
+            if index == 0:
+                raise chunk.error
+
+            incomplete = str(chunk.error).split("\n")[0][:200]
+
+            break
+
+        if isinstance(chunk, dspy.Prediction):
+            yield (
+                "snapshot",
+                {
+                    "severity": str(getattr(chunk, "severity", "")),
+                    "source": str(getattr(chunk, "source", "")),
+                    "recap": str(getattr(chunk, "recap", "")),
+                    "blocks": [b.kind for b in (chunk.blocks or [])],
+                    "rendered": index,
+                    "refused": refused,
+                },
+            )
+
+            continue
+
+        field = getattr(chunk, "signature_field_name", None)
+
+        if field not in text:
+            continue
+
+        text[field] += getattr(chunk, "chunk", "") or ""
+
+        if field != "blocks":
+            continue
+
+        objects, consumed = complete_objects(text["blocks"], consumed)
+
+        if objects and not opened:
+            opened = True
+
+            yield ("open", {"header": _header_text(text["severity"], text["source"])})
+
+        for raw in objects:
+            try:
+                block = BLOCK_ADAPTER.validate_json(raw)
+            except ValidationError as error:
+                # one bad block is skipped and counted, never fatal: the rest of the
+                # surface is still worth showing
+                refused.append(error.errors()[0].get("type", "invalid"))
+
+                continue
+
+            fragment = block_fragment(block, index)
+
+            if fragment is None:
+                continue
+
+            components, root = fragment
+            index += 1
+
+            yield (
+                "block",
+                {
+                    "index": index - 1,
+                    "kind": block.kind,
+                    "root": root,
+                    "components": components,
+                },
+            )
+
+    if not opened:
+        yield ("open", {"header": _header_text(text["severity"], text["source"])})
+
+    close: dict[str, Any] = {"blocks": index, "refused": refused}
+
+    if incomplete:
+        close["incomplete"] = incomplete
+
+    yield ("close", close)
+
+
+def _header_text(severity: str, source: str) -> str:
+    """The severity/source line, with the same validation the whole-surface path uses."""
+    grade = (severity or "").strip().lower()
+
+    return " · ".join(
+        part
+        for part in (grade if grade in SEVERITIES else "", plain(source or "").strip())
+        if part
+    )
 
 
 def blocks_to_surface(

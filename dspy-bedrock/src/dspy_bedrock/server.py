@@ -23,6 +23,7 @@ from typing import Any
 
 import dspy
 from ag_ui.core import (
+    CustomEvent,
     RunAgentInput,
     RunErrorEvent,
     RunFinishedEvent,
@@ -37,9 +38,14 @@ from fastapi import FastAPI, Request
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 
-from dspy_bedrock.a2ui_render import Surface, SurfaceError
+from dspy_bedrock.a2ui_render import Surface, SurfaceError, resolve
 from dspy_bedrock.a2ui_ui import A2uiTriage, surface_to_agui, triage_to_surface
-from dspy_bedrock.compose import Composer, blocks_to_surface, gallery_surface
+from dspy_bedrock.compose import (
+    STREAMED_FIELDS,
+    Composer,
+    gallery_surface,
+    stream_fragments,
+)
 from dspy_bedrock.graph import Draft, build_graph
 from dspy_bedrock.lm import compose_context
 from dspy_bedrock.streaming import dspy_stream_to_agui, stream_module
@@ -219,12 +225,17 @@ def build_app(
 
     @app.post("/compose")
     async def run_compose(run_input: RunAgentInput, request: Request):
-        """The route where the *model* picks the components, not the layout code.
+        """The route where the *model* picks the components, and they arrive one by one.
 
-        Runs on its own LM: composing a coherent set of backend readings and a varied
-        block structure in one pass is the one job in this prototype where a small model
-        is visibly worse, and its 1024-token default silently truncates the surface
-        mid-block.
+        A2UI serialises to a flat id-referencing component list precisely so a client
+        can place a component before the whole tree exists. This route is where that
+        pays: the model streams `blocks` as JSON, and each block is mapped and sent the
+        moment its closing brace arrives. Nothing is delayed or timed - the pacing is
+        the model's.
+
+        That makes it a second, different translation of the same DSPy stream. The other
+        routes turn field tokens into AG-UI text messages; this one turns them into A2UI
+        components, which is the comparison worth having.
         """
         encoder = EventEncoder(accept=request.headers.get("accept", ""))
         asked = _question_from(run_input)
@@ -239,30 +250,31 @@ def build_app(
                 )
             )
 
-            # everything that reads the prediction stays inside the try: its shape is
-            # the model's output, so a malformed one must end the run with RUN_ERROR
-            # rather than raise half way through and truncate the stream
             try:
                 with composing():
-                    prediction = await composer.acall(
+                    # a streamified module is single use; build it per request
+                    stream = stream_module(composer, fields=list(STREAMED_FIELDS))(
                         request=asked,
                         history=_history_from(run_input, asks="request", answers="recap"),
                     )
 
-                surface_event = surface_to_agui(
-                    blocks_to_surface(prediction, surface_id="composed"),
-                    predictor="compose",
-                    provenance={},
-                )
-                Surface.from_event_value(surface_event.value)
-                snapshot = StateSnapshotEvent(
-                    snapshot={
-                        "severity": str(getattr(prediction, "severity", "")),
-                        "source": str(getattr(prediction, "source", "")),
-                        "recap": str(getattr(prediction, "recap", "")),
-                        "blocks": [block.kind for block in (prediction.blocks or [])],
-                    }
-                )
+                    async for kind, payload in stream_fragments(stream):
+                        if kind == "snapshot":
+                            yield encoder.encode(StateSnapshotEvent(snapshot=payload))
+
+                            continue
+
+                        if kind == "block":
+                            # never put a fragment on the wire the closed renderer
+                            # cannot resolve
+                            resolve(payload["components"], root_id=payload["root"])
+
+                        yield encoder.encode(
+                            CustomEvent(
+                                name=f"a2ui.surface.{kind}",
+                                value={"spec": "a2ui/v1.0", **payload},
+                            )
+                        )
             except Exception as error:
                 yield encoder.encode(
                     RunErrorEvent(message=str(error), code=type(error).__name__)
@@ -270,8 +282,6 @@ def build_app(
 
                 return
 
-            yield encoder.encode(snapshot)
-            yield encoder.encode(surface_event)
             yield encoder.encode(RunFinishedEvent(thread_id=thread_id, run_id=run_id))
 
         return StreamingResponse(events(), media_type=encoder.get_content_type())

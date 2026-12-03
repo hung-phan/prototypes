@@ -12,8 +12,7 @@ import dspy
 import httpx
 import pytest
 
-from dspy_bedrock.a2ui_render import Node, Surface, SurfaceError
-from dspy_bedrock.compose import Act, Actions, Gauge, Heading
+from dspy_bedrock.a2ui_render import Node, Surface, SurfaceError, resolve, walk
 from dspy_bedrock.server import build_app
 
 pytest.importorskip("litellm", reason="needs `uv sync --extra litellm`")
@@ -272,89 +271,228 @@ async def test_a_failing_graph_is_reported_as_run_error_not_raised():
 # ---------------------------------------------------- the composed and static routes
 
 
-class StubComposer(dspy.Module):
-    """Stands in for the real Composer so the route can be driven without Bedrock.
+COMPOSED_BLOCKS = [
+    {"kind": "heading", "text": "EU card payments failing"},
+    {"kind": "gauge", "label": "error rate", "value": 97},
+    {"kind": "actions", "acts": [{"label": "Roll back", "function": "rollback"}]},
+]
 
-    The route is injectable for this reason, the same way ``module`` and ``graph`` are:
-    the composed signature's output type is a block union, which a text ``mock_response``
-    cannot satisfy.
-    """
+COMPOSED_REPLY = "\n".join(
+    [
+        "[[ ## severity ## ]]",
+        "critical",
+        "",
+        "[[ ## source ## ]]",
+        "cloudwatch, deploy-log",
+        "",
+        "[[ ## recap ## ]]",
+        "payment-gateway-eu at 97% error rate; asked for a rollback",
+        "",
+        "[[ ## blocks ## ]]",
+        json.dumps(COMPOSED_BLOCKS),
+        "",
+        "[[ ## completed ## ]]",
+    ]
+)
 
-    def __init__(self, prediction=None, error: Exception | None = None) -> None:
-        super().__init__()
-        self._prediction = prediction
-        self._error = error
 
-    async def acall(self, request: str, **kwargs):  # type: ignore[override]
-        if self._error is not None:
-            raise self._error
-
-        return self._prediction
-
-
-def composed_prediction():
-    return dspy.Prediction(
-        severity="critical",
-        source="cloudwatch, deploy-log",
-        recap="payment-gateway-eu 97% error rate; asked for a rollback",
-        blocks=[
-            Heading(text="EU card payments failing"),
-            Gauge(label="error rate", value=97),
-            Actions(acts=[Act(label="Roll back", function="rollback", primary=True)]),
-        ],
+def compose_lm_stub(reply: str = COMPOSED_REPLY) -> dspy.LM:
+    return dspy.LM(
+        "bedrock/amazon.nova-lite-v1:0",
+        engine="litellm",
+        aws_region_name="us-east-1",
+        max_tokens=2048,
+        cache=False,
+        mock_response=reply,
     )
 
 
-async def test_the_compose_route_carries_a_surface_the_model_chose():
-    app = build_app(compose=StubComposer(composed_prediction()))
-    events = await run_events("/compose", app=app)
+async def compose_events(reply: str = COMPOSED_REPLY) -> list[dict]:
+    """Drive the real Composer through the real streaming path, on a mock LM.
+
+    ``compose=Composer()`` is injected so the route keeps the ambient LM: the point is
+    to exercise `stream_module` and `stream_fragments` for real, not to stub them out.
+    """
+    from dspy_bedrock.compose import Composer
+
+    transport = httpx.ASGITransport(build_app(compose=Composer()))
+
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", timeout=30
+    ) as client:
+        with dspy.context(
+            lm=compose_lm_stub(reply),
+            adapter=dspy.ChatAdapter(use_json_adapter_fallback=False),
+        ):
+            response = await client.post(
+                "/compose",
+                json=thread_body(("user", "checkout is broken")),
+                headers={"accept": "text/event-stream"},
+            )
+
+    return [
+        json.loads(line.removeprefix("data: "))
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+def customs(events: list[dict], suffix: str) -> list[dict]:
+    return [
+        event["value"]
+        for event in events
+        if event["type"] == "CUSTOM" and event["name"] == f"a2ui.surface.{suffix}"
+    ]
+
+
+async def test_the_compose_route_sends_one_fragment_per_block():
+    """The progressive contract: a block is its own component list with its own root,
+    so a client can place it before the rest of the surface exists."""
+    events = await compose_events()
+    blocks = customs(events, "block")
+
+    assert [block["kind"] for block in blocks] == ["heading", "gauge", "actions"]
+    assert [block["index"] for block in blocks] == [0, 1, 2]
+    assert [block["root"] for block in blocks] == ["b0", "b1", "b2"]
+
+    drawn = {entry["component"] for block in blocks for entry in block["components"]}
+
+    assert {"Text", "Slider", "Button"} <= drawn
+
+
+async def test_each_fragment_resolves_on_its_own_from_its_own_root():
+    """If a fragment needed its siblings it could not be drawn on arrival, which is the
+    whole point of the flat list."""
+    for block in customs(await compose_events(), "block"):
+        tree = resolve(block["components"], root_id=block["root"])
+
+        assert tree.component
+        assert all(node.supported for node in walk(tree))
+
+
+async def test_fragment_ids_never_collide_across_blocks():
+    """Every fragment is built as its own tree, and the builder always names the root
+    `root`, so without re-prefixing block 2 would overwrite block 1's nodes."""
+    blocks = customs(await compose_events(), "block")
+    ids = [entry["id"] for block in blocks for entry in block["components"]]
+
+    assert len(ids) == len(set(ids)), f"duplicate ids: {ids}"
+
+
+async def test_the_run_opens_with_a_header_and_closes_with_a_count():
+    events = await compose_events()
     types = [event["type"] for event in events]
+    opened = customs(events, "open")
+    closed = customs(events, "close")
 
     assert types[0] == "RUN_STARTED"
     assert types[-1] == "RUN_FINISHED"
     assert "RUN_ERROR" not in types
-
-    surface = next(
-        event
-        for event in events
-        if event["type"] == "CUSTOM" and event["name"] == "a2ui.surface"
-    )
-    drawn = {entry["component"] for entry in surface["value"]["components"]}
-
-    assert {"Slider", "Button"} <= drawn
-    assert Surface.from_event_value(surface["value"]).unsupported == ()
+    assert opened[0]["header"] == "critical · cloudwatch, deploy-log"
+    assert closed[0] == {"spec": "a2ui/v1.0", "blocks": 3, "refused": []}
 
 
-async def test_the_compose_snapshot_names_the_blocks_the_model_picked():
-    """The snapshot is the audit trail: which blocks, not just the rendered result."""
-    app = build_app(compose=StubComposer(composed_prediction()))
-    events = await run_events("/compose", app=app)
+async def test_the_open_event_precedes_every_block_and_close_follows_them():
+    """A client builds its shell on open and appends on each block, so the order is
+    part of the contract rather than an accident of the loop."""
+    names = [
+        event["name"] for event in await compose_events() if event["type"] == "CUSTOM"
+    ]
+
+    assert names[0] == "a2ui.surface.open"
+    assert names[-1] == "a2ui.surface.close"
+    assert names.count("a2ui.surface.open") == 1
+
+
+async def test_the_snapshot_still_carries_the_whole_result():
+    """Tokens are for drawing; the snapshot is so a client never has to rebuild the
+    result by concatenating them."""
     snapshot = next(
-        event["snapshot"] for event in events if event["type"] == "STATE_SNAPSHOT"
+        event["snapshot"]
+        for event in await compose_events()
+        if event["type"] == "STATE_SNAPSHOT"
     )
 
     assert snapshot["blocks"] == ["heading", "gauge", "actions"]
     assert snapshot["severity"] == "critical"
+    assert snapshot["rendered"] == 3
+    assert "rollback" in snapshot["recap"]
+
+
+async def test_a_malformed_block_is_skipped_and_counted_not_fatal():
+    """One bad block must not cost the rest of the surface."""
+    reply = COMPOSED_REPLY.replace(
+        json.dumps(COMPOSED_BLOCKS),
+        json.dumps(
+            [
+                COMPOSED_BLOCKS[0],
+                {"kind": "gauge"},
+                {"kind": "nonsense", "text": "x"},
+                COMPOSED_BLOCKS[2],
+            ]
+        ),
+    )
+    events = await compose_events(reply)
+    blocks = customs(events, "block")
+    closed = customs(events, "close")[0]
+
+    assert [block["kind"] for block in blocks] == ["heading", "actions"]
+    assert len(closed["refused"]) == 2
+    # DSPy's final parse needs EVERY block valid to build the Prediction, so there is no
+    # snapshot here - but the two good blocks were already drawn, so the run closes with
+    # the reason rather than throwing the surface away
+    assert "Failed to parse field blocks" in closed["incomplete"]
+    assert not [event for event in events if event["type"] == "STATE_SNAPSHOT"]
+    assert [event["type"] for event in events][-1] == "RUN_FINISHED"
+
+
+async def test_a_failure_before_any_block_is_a_run_error_not_a_quiet_close():
+    """The tolerance above is only earned by having drawn something. A stream that dies
+    before the first block has produced nothing, so it must report as a failure."""
+    reply = COMPOSED_REPLY.replace(json.dumps(COMPOSED_BLOCKS), '[{"kind": "nope"}]')
+    events = await compose_events(reply)
+
+    assert not customs(events, "block")
+    assert [event["type"] for event in events][-1] == "RUN_ERROR"
+
+
+async def test_a_run_that_produces_no_blocks_still_opens_and_closes():
+    """Otherwise a client that builds its shell on open would never build one."""
+    events = await compose_events(
+        COMPOSED_REPLY.replace(json.dumps(COMPOSED_BLOCKS), "[]")
+    )
+
+    assert customs(events, "open")
+    assert customs(events, "close")[0]["blocks"] == 0
+    assert not customs(events, "block")
 
 
 async def test_a_failing_compose_run_reports_run_error_rather_than_hanging():
-    app = build_app(compose=StubComposer(error=RuntimeError("bedrock said no")))
-    events = await run_events("/compose", app=app)
+    class Broken(dspy.Module):
+        async def aforward(self, **kwargs) -> dspy.Prediction:
+            raise RuntimeError("bedrock said no")
+
+    transport = httpx.ASGITransport(build_app(compose=Broken()))
+
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", timeout=30
+    ) as client:
+        with dspy.context(lm=compose_lm_stub()):
+            response = await client.post(
+                "/compose",
+                json=thread_body(("user", "x")),
+                headers={"accept": "text/event-stream"},
+            )
+
+    events = [
+        json.loads(line.removeprefix("data: "))
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
     failures = [event for event in events if event["type"] == "RUN_ERROR"]
 
-    assert failures and failures[0]["code"] == "RuntimeError"
+    assert failures, events
     assert "bedrock said no" in failures[0]["message"]
-
-
-async def test_an_unrenderable_composed_surface_is_refused_before_the_wire():
-    """``Surface.from_event_value`` is the last gate: a surface the closed renderer
-    cannot resolve must never reach the browser as a half-drawn card."""
-    broken = dspy.Prediction(severity="low", source="x", blocks="not a block list")
-    app = build_app(compose=StubComposer(broken))
-    events = await run_events("/compose", app=app)
-
-    assert [event["type"] for event in events][-1] != "RUN_FINISHED"
-    assert any(event["type"] == "RUN_ERROR" for event in events)
 
 
 async def test_the_gallery_route_needs_no_model_and_refuses_nothing():

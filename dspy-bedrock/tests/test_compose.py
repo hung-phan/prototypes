@@ -34,11 +34,14 @@ from dspy_bedrock.compose import (
     Split,
     Step,
     When,
+    block_fragment,
     blocks_to_surface,
+    complete_objects,
     gallery_surface,
     plain,
     safe_media_url,
     safe_url,
+    stream_fragments,
 )
 
 BLOCKS = TypeAdapter(Block)
@@ -430,3 +433,233 @@ def test_labels_that_bypass_the_text_helper_are_cleaned_too(block, component, fi
 
     assert "`" not in rendered
     assert "**" not in rendered
+
+
+# -------------------------------------------------- progressive rendering
+
+
+@pytest.mark.parametrize("slice_size", [1, 3, 7, 50, 10_000])
+def test_objects_are_found_whatever_size_the_chunks_arrive_in(slice_size):
+    """The scanner is fed a growing buffer, so it must not depend on where the chunk
+    boundaries fall - a brace can arrive in a chunk of its own."""
+    payload = json.dumps(
+        [
+            {"kind": "heading", "text": 'a } brace and a " quote'},
+            {"kind": "gauge", "label": "err", "value": 61},
+        ]
+    )
+    buffer = ""
+    consumed = 0
+    found: list[str] = []
+
+    for start in range(0, len(payload), slice_size):
+        buffer += payload[start : start + slice_size]
+        objects, consumed = complete_objects(buffer, consumed)
+        found += objects
+
+    assert [json.loads(o)["kind"] for o in found] == ["heading", "gauge"]
+
+
+@pytest.mark.parametrize(
+    ("text", "kinds"),
+    [
+        # a backslash-escaped quote must not end the string early
+        (r'[{"kind": "prose", "text": "a \" quote"}]', ["prose"]),
+        # an escaped backslash before a quote DOES end it
+        (r'[{"kind": "prose", "text": "back\\\\"}]', ["prose"]),
+        (r'[{"kind": "prose", "text": "braces {} inside"}]', ["prose"]),
+        ("[]", []),
+        ("", []),
+        # an object still arriving yields nothing yet
+        ('[{"kind": "prose", "text": "half', []),
+    ],
+)
+def test_strings_cannot_close_an_object_early(text, kinds):
+    objects, _ = complete_objects(text)
+
+    assert [json.loads(o)["kind"] for o in objects] == kinds
+
+
+def test_the_scanner_resumes_from_the_offset_it_returned():
+    """Otherwise every poll re-emits every block it has already seen."""
+    first = '[{"kind": "note", "text": "one"}'
+    objects, consumed = complete_objects(first)
+
+    assert len(objects) == 1
+
+    whole = first + ', {"kind": "note", "text": "two"}]'
+    more, _ = complete_objects(whole, consumed)
+
+    assert [json.loads(o)["text"] for o in more] == ["two"]
+
+
+def fragment_of(block, index: int) -> tuple[list[dict], str]:
+    """block_fragment returns None for a block that maps to nothing; these do not."""
+    fragment = block_fragment(block, index)
+
+    assert fragment is not None, f"{block.kind} produced no fragment"
+
+    return fragment
+
+
+@pytest.mark.parametrize(
+    ("block", "expected_root"),
+    [
+        (Heading(text="h"), "b4"),
+        (Panels(panels=[Panel(title="t", body="b")]), "b4"),
+        (Drawer(label="d", body="x"), "b4"),
+    ],
+)
+def test_a_fragment_is_rooted_on_its_own_prefixed_id(block, expected_root):
+    components, root = fragment_of(block, 4)
+    ids = {entry["id"] for entry in components}
+
+    assert root == expected_root
+    assert root in ids
+    assert all(i.startswith("b4") for i in ids), ids
+
+
+def test_every_reference_shape_is_reprefixed_not_just_children():
+    """Modal uses trigger/content and Tabs uses tabs[].child. A reference left pointing
+    at the old `root__` id is a dangling ref the client refuses."""
+    components, root = fragment_of(
+        Drawer(label="open", title="t", body="b", rows=[Fact(label="k", value="v")]), 2
+    )
+    by_id = {entry["id"]: entry for entry in components}
+    modal = by_id[root]
+
+    assert modal["component"] == "Modal"
+
+    for key in ("trigger", "content"):
+        assert modal[key] in by_id, f"{key} dangles"
+
+    tabs = fragment_of(Panels(panels=[Panel(title="t", body="b")]), 3)[0]
+    tab_entry = next(e for e in tabs if e["component"] == "Tabs")
+
+    assert all(tab["child"].startswith("b3") for tab in tab_entry["tabs"])
+
+
+def test_a_block_that_maps_to_nothing_produces_no_fragment():
+    """An empty container would otherwise arrive as an empty box."""
+    assert block_fragment(Facts(rows=[]), 0) is None
+
+
+async def streamed(*items):
+    for item in items:
+        yield item
+
+
+def response(field: str, chunk: str):
+    return SimpleNamespace(signature_field_name=field, chunk=chunk)
+
+
+async def collect(*items) -> list[tuple[str, dict]]:
+    return [pair async for pair in stream_fragments(streamed(*items))]
+
+
+async def test_fragments_are_emitted_as_each_block_closes():
+    blocks = json.dumps([{"kind": "heading", "text": "h"}, {"kind": "note", "text": "n"}])
+    out = await collect(
+        response("severity", "high"),
+        response("source", "cloudwatch"),
+        *[response("blocks", c) for c in (blocks[:20], blocks[20:])],
+        dspy.Prediction(
+            severity="high",
+            source="cloudwatch",
+            recap="r",
+            blocks=[Heading(text="h"), Note(text="n")],
+        ),
+    )
+    kinds = [kind for kind, _ in out]
+
+    assert kinds == ["open", "block", "block", "snapshot", "close"]
+    assert out[0][1]["header"] == "high · cloudwatch"
+    assert [p["kind"] for k, p in out if k == "block"] == ["heading", "note"]
+
+
+async def test_a_field_we_do_not_stream_is_ignored():
+    """Only severity, source and blocks are listened for; another field must not be
+    concatenated into one of them."""
+    out = await collect(
+        response("recap", "ignored"),
+        response("severity", "low"),
+        response("source", "cw"),
+        response("blocks", '[{"kind": "note", "text": "n"}]'),
+    )
+
+    assert [kind for kind, _ in out] == ["open", "block", "close"]
+    assert out[0][1]["header"] == "low · cw"
+
+
+async def test_a_block_that_maps_to_nothing_is_skipped_mid_stream():
+    out = await collect(
+        response(
+            "blocks", '[{"kind": "facts", "rows": []}, {"kind": "note", "text": "n"}]'
+        )
+    )
+
+    assert [p["kind"] for k, p in out if k == "block"] == ["note"]
+    assert out[-1][1]["blocks"] == 1
+
+
+async def test_an_unknown_severity_does_not_reach_the_header():
+    out = await collect(
+        response("severity", "catastrophic"),
+        response("source", "cw"),
+        response("blocks", '[{"kind": "note", "text": "n"}]'),
+    )
+
+    assert out[0][1]["header"] == "cw"
+
+
+async def test_a_header_with_neither_part_is_empty_rather_than_a_separator():
+    out = await collect(response("blocks", '[{"kind": "note", "text": "n"}]'))
+
+    assert out[0][1]["header"] == ""
+
+
+async def test_a_run_with_no_blocks_at_all_still_opens_and_closes():
+    out = await collect(response("severity", "low"), response("source", "cw"))
+
+    assert [kind for kind, _ in out] == ["open", "close"]
+    assert out[-1][1] == {"blocks": 0, "refused": []}
+
+
+def test_an_entry_without_an_id_is_passed_through_untouched():
+    """The builder always sets ids, so this only guards against a hand-made list - but
+    renaming `None` would crash rather than degrade."""
+    from dspy_bedrock.compose import _reprefix
+
+    out = _reprefix(
+        [{"component": "Text", "text": "x"}, {"id": "root", "child": "root__a"}], "b9"
+    )
+
+    assert out[0] == {"component": "Text", "text": "x"}
+    assert out[1] == {"id": "b9", "child": "b9__a"}
+
+
+async def test_the_tolerated_stream_stops_after_reporting_a_failure():
+    """A consumer that keeps iterating past the failure must not get the same error
+    forever, or a broken stream becomes an infinite one."""
+    from dspy_bedrock.compose import _Failure, _tolerated
+
+    async def breaks():
+        yield "first"
+        raise RuntimeError("mid-stream")
+
+    seen = [item async for item in _tolerated(breaks())]
+
+    assert seen[0] == "first"
+    assert isinstance(seen[1], _Failure)
+    assert str(seen[1].error) == "mid-stream"
+    assert len(seen) == 2
+
+
+async def test_a_clean_stream_ends_without_a_failure_item():
+    from dspy_bedrock.compose import _tolerated
+
+    async def fine():
+        yield 1
+        yield 2
+
+    assert [item async for item in _tolerated(fine())] == [1, 2]
