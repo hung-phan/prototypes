@@ -58,7 +58,6 @@ PREREQUISITES
 Steps 1 and 2 need nothing. Step 3 needs a `.env` (see `.env.example`) and Deno.
 """
 
-import re
 import shutil
 import subprocess
 import sys
@@ -67,112 +66,17 @@ import dspy
 
 from dspy_bedrock.config import ConfigError, load
 from dspy_bedrock.lm import configure
-
-# Symbol or ISO code -> ISO 4217 code. Codes first, so an explicit "CAD" beats a "$".
-CURRENCIES = {
-    "USD": "USD",
-    "EUR": "EUR",
-    "GBP": "GBP",
-    "JPY": "JPY",
-    "CHF": "CHF",
-    "CAD": "CAD",
-    "€": "EUR",
-    "$": "USD",
-    "£": "GBP",
-    "¥": "JPY",
-}
-
-# Labels that contain a grand-total word but are not the grand total.
-NOT_THE_TOTAL = ("sub", "tax", "ship", "discount", "deposit", "paid")
-IS_THE_TOTAL = ("total", "due", "payable", "balance")
-
-FOOTERS = (
-    """\
-Subtotal:        1.100,00 EUR
-Total Tax:         134,56 EUR
-Total Shipping:      0,00 EUR
-Gesamtbetrag / Total Due: 1.234,56 EUR""",
-    """\
-Subtotal                $1,180.00
-Total Shipping             $54.56
-Amount Payable          $1,234.56""",
-    """\
-Items                USD 1 234.56
-Credit note applied      (300.00)
-Balance Due            USD 934.56""",
+from dspy_bedrock.scenarios import (
+    FOOTERS,
+    InvoiceTotal,
+    detect_currency,
+    grand_total_line,
+    parse_amount_cents,
 )
 
+# Symbol or ISO code -> ISO 4217 code. Codes first, so an explicit "CAD" beats a "$".
 
-def detect_currency(text: str) -> str:
-    """ISO 4217 code for one amount, from a symbol or a bare code; 'XXX' when unknown.
-
-    shortcut: an allowlist, not "any three capitals" - the regex version reports "DUE"
-    as the currency of `TOTAL DUE: 100 EUR`. Extend CURRENCIES, or move to
-    `babel.numbers`, when more currencies show up.
-    """
-    for token, code in CURRENCIES.items():
-        if token in text:
-            return code
-
-    return "XXX"
-
-
-def parse_amount_cents(text: str) -> int:
-    """Signed integer cents from one amount, in either the US or the European convention.
-
-    The rule that makes `1.234,56` and `1,234.56` both work: look at the last `,` or `.`
-    and count the digits after it. One or two digits means it is the decimal separator;
-    anything else means it is a thousands separator and there is no fractional part.
-
-    Cents are integers end to end. A float would make `0.1 + 0.2` a rounding bug in
-    someone's invoice.
-
-    shortcut: covers `,` / `.` / space separators and parentheses for credits, and
-    nothing else - in particular `1.234` is read as 1234.00, which is genuinely
-    ambiguous. Swap in `babel.numbers.parse_decimal` with a real locale the moment
-    locales arrive as data rather than as guesses.
-    """
-    negative = "(" in text or text.strip().startswith("-")
-    digits = re.sub(r"[^\d.,]", "", text)
-
-    if not digits.strip(".,"):
-        raise ValueError(f"no amount in {text!r}")
-
-    whole, fraction = digits, ""
-    separator = max(digits.rfind(","), digits.rfind("."))
-
-    if separator != -1 and len(digits) - separator - 1 in (1, 2):
-        whole, fraction = digits[:separator], digits[separator + 1 :]
-
-    cents = int(re.sub(r"\D", "", whole) or 0) * 100 + int(fraction.ljust(2, "0"))
-
-    return -cents if negative else cents
-
-
-def grand_total_line(footer: str) -> str:
-    """The line holding the amount the customer owes.
-
-    Last match wins: invoices build up to the total, and a later `Total Due` overrides an
-    earlier `Total`. Lines are rejected on a disqualifying word before they are accepted
-    on a qualifying one, so `Total Tax` never counts.
-    """
-    candidates = []
-
-    for line in footer.splitlines():
-        # the label is whatever precedes a colon or a run of two or more spaces, so a
-        # trailing "(incl. tax)" on a total line cannot disqualify it
-        label = re.split(r":|\s{2,}", line, maxsplit=1)[0].lower()
-
-        if any(word in label for word in NOT_THE_TOTAL):
-            continue
-
-        if any(word in label for word in IS_THE_TOTAL):
-            candidates.append(line)
-
-    if not candidates:
-        raise ValueError(f"no grand total line in {footer!r}")
-
-    return candidates[-1]
+# Labels that contain a grand-total word but are not the grand total.
 
 
 def deno_version() -> str | None:
@@ -228,18 +132,6 @@ There is also dspy.LocalInterpreter, which needs no Deno - but it runs generated
 in a plain subprocess with your full user authority: your files, your AWS credentials,
 your network. It is not a sandbox. This example does not offer it as an option on
 purpose; if you want it, make that choice deliberately."""
-
-
-class InvoiceTotal(dspy.Signature):
-    """Read an invoice footer and report the grand total the customer owes.
-
-    Ignore subtotals, tax lines and shipping lines. Amounts may be written in either the
-    US convention (1,234.56) or the European one (1.234,56). A credit is negative.
-    """
-
-    footer: str = dspy.InputField(desc="raw invoice footer, any locale, any layout")
-    total_cents: int = dspy.OutputField(desc="grand total in minor units, e.g. 123456")
-    currency: str = dspy.OutputField(desc="ISO 4217 code, e.g. EUR")
 
 
 def main() -> None:

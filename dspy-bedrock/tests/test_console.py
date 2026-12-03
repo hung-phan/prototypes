@@ -767,3 +767,86 @@ def test_a_blank_message_is_skipped_rather_than_becoming_an_empty_turn():
     history = _history_from(run_input, asks="question", answers="answer")
 
     assert history.messages == [{"question": "q", "answer": "a"}]
+
+
+# ------------------------------------------------- the RLM and Flex routes
+
+
+def scored_stub(blocks, verdict):
+    from dspy_bedrock.showcase import Scored
+
+    async def runner():
+        return Scored(blocks=blocks, verdict=verdict)
+
+    return runner
+
+
+def failing_stub(error: Exception):
+    async def runner():
+        raise error
+
+    return runner
+
+
+async def scored_events(path: str, **kwargs) -> list[dict]:
+    transport = httpx.ASGITransport(build_app(**kwargs))
+
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", timeout=30
+    ) as client:
+        response = await client.post(
+            path,
+            json=thread_body(("user", "go")),
+            headers={"accept": "text/event-stream"},
+        )
+
+    return [
+        json.loads(line.removeprefix("data: "))
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+
+
+@pytest.mark.parametrize(("path", "key"), [("/rlm", "rlm"), ("/flex", "flex")])
+async def test_a_scored_route_delivers_one_surface_and_the_numbers_behind_it(path, key):
+    """The claim on screen has to be checkable against the same values a test sees, so
+    the verdict travels as a snapshot rather than only as rendered text."""
+    from dspy_bedrock.compose import Fact, Facts, Heading
+
+    blocks = [Heading(text="a demo"), Facts(rows=[Fact(label="k", value="v")])]
+    events = await scored_events(path, **{key: scored_stub(blocks, {"agreed": 3})})
+    types = [event["type"] for event in events]
+
+    assert types == ["RUN_STARTED", "STATE_SNAPSHOT", "CUSTOM", "RUN_FINISHED"]
+
+    snapshot = next(e["snapshot"] for e in events if e["type"] == "STATE_SNAPSHOT")
+    surface = next(e["value"] for e in events if e["type"] == "CUSTOM")
+
+    assert snapshot == {"agreed": 3}
+    assert Surface.from_event_value(surface).unsupported == ()
+    assert any(entry.get("text") == "a demo" for entry in surface["components"])
+
+
+@pytest.mark.parametrize(("path", "key"), [("/rlm", "rlm"), ("/flex", "flex")])
+async def test_a_scored_route_reports_a_failure_rather_than_a_blank_surface(path, key):
+    """RLM runs code in a sandbox and Flex needs one too, so "it did not run here" is a
+    normal outcome and has to arrive as an error, not an empty card."""
+    events = await scored_events(
+        path, **{key: failing_stub(RuntimeError("no interpreter available"))}
+    )
+    failures = [event for event in events if event["type"] == "RUN_ERROR"]
+
+    assert failures, events
+    assert failures[0]["code"] == "RuntimeError"
+    assert "no interpreter" in failures[0]["message"]
+    assert [event["type"] for event in events][-1] != "RUN_FINISHED"
+
+
+async def test_a_scored_route_refuses_a_surface_the_renderer_could_not_resolve():
+    """Surface.from_event_value is the last gate before the wire on this route too."""
+    events = await scored_events("/flex", flex=scored_stub([], {"agreed": 0}))
+    surface = next(e["value"] for e in events if e["type"] == "CUSTOM")
+    texts = [e.get("text") for e in surface["components"] if e["component"] == "Text"]
+
+    # an empty block list is representable: it draws the "no blocks" note, not a crash
+    assert any("no blocks" in (t or "") for t in texts)

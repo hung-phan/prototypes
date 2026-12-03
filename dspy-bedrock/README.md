@@ -43,24 +43,64 @@ thread in the middle, the AG-UI event stream on the right.
 └────────────────┴───────────────────────────────────┴────────────────────────┘
 ```
 
-Six demos, each a different path through the stack and each a thread you can keep
+Eight demos, each a different path through the stack and each a thread you can keep
 talking to:
 
 | Demo | Route | What it shows |
 |---|---|---|
 | Model-composed surface | `POST /compose` | **the model picks the components** and they **arrive one at a time**, each drawn as its JSON closes |
 | Component gallery | `POST /gallery` | every component in the catalog, same mapping, no model in the loop |
+| dspy.RLM over 1,200 records | `POST /rlm` | **code narrows the corpus**, a sub-LLM reads what survived — scored against the real median |
+| dspy.Flex vs a Python rule | `POST /flex` | the implementation is **optimizable code, not a prompt** — scored against a hand-written rule |
 | Incident triage | `POST /a2ui` | DSPy fills a typed signature; **your code** maps it to A2UI components |
 | Prompt injection | `POST /a2ui` | the same run with four hostile components spliced in, and what survives |
 | Streaming answer | `POST /` | One `dspy.Predict`, tokens as they are generated |
 | LangGraph: draft then critique | `POST /graph` | Two async DSPy nodes; **node milestones, not tokens** |
 
-Two comparisons are the point of having six. **Model-composed** beside **Incident
+Three comparisons are the point of having eight. **Model-composed** beside **Incident
 triage** is the generative-UI tradeoff: the fixed layout cannot surprise you and cannot
 exceed what it anticipated, while the composed one chose a gauge, two tabs and a
 checklist for this particular answer. **Streaming answer** beside **LangGraph** is the
 streaming one: the streamed route's events spread over a second or two, the graph's all
 land at once, because a graph node reports when it finishes rather than as it generates.
+And **RLM** and **Flex** are each a comparison in themselves — see below.
+
+### RLM and Flex are scored, not asserted
+
+Neither is interesting on its own, so each route runs **both sides** and shows them
+beside the real answer. `scenarios.py` plants the signal deterministically, which is
+what lets this package compute the truth rather than ask another model to judge:
+
+- **`POST /rlm`** asks one question over 1,200 support tickets (149,364 characters)
+  twice: once through `dspy.RLM`, which writes Python in a sandbox and lets a sub-LLM
+  read only what survived, and once as a single prompt holding every record. A real
+  run: **RLM reported the median exactly (572); the single prompt said 549** — 23
+  minutes out. Counting is what code is for.
+- **`POST /flex`** parses three invoice footers with `dspy.Flex` and with a hand-written
+  Python rule, and scores Flex against it. `named_predictors()` is empty: there is no
+  prompt here to tune, because the thing an optimizer would improve is a program.
+
+The verdict travels as a `STATE_SNAPSHOT`, so the claim on screen is checkable against
+the same numbers a test asserts on — and the verdict copy covers the runs where **RLM
+loses**, because a demo that can only report a win is an advert.
+
+Two DSPy 3.5 facts shaped these:
+
+- **RLM needs a JSON adapter.** `configure_litellm` installs
+  `ChatAdapter(use_json_adapter_fallback=False)`, which is right everywhere else, but
+  RLM asks the model for code and the newer models answer with a bare ```` ```python ````
+  block carrying no `[[ ## field ## ]]` markers — so the strict adapter raises
+  `AdapterParseError` before any code runs. Leaving the fallback on works and costs two
+  calls; naming `JSONAdapter` costs one. Measured: **7.7s against 12.4s**.
+- **Flex has no `aforward`.** RLM does, so its two sides run concurrently under
+  `asyncio.gather`. Flex is sync only, so its footers go through `asyncio.to_thread` —
+  the honest way to keep a sync module off the event loop rather than dressing it up as
+  async.
+
+Neither route streams: RLM is a code-and-sub-LLM loop and Flex is sync, so there is no
+token stream to place components from. Their surfaces are built by **this code** from
+the same `Block` vocabulary the model uses on `/compose` — the thing under demonstration
+is the reasoning, so the layout should not also be a variable.
 
 The composed route raises its token budget (`config.COMPOSE_MAX_TOKENS`) and pins its
 own adapter. Both are properties of the route, not preferences:
@@ -427,6 +467,8 @@ src/dspy_bedrock/
   demo.py        end-to-end
   a2ui_render.py A2UI flat list -> tree, used to validate before the wire
   compose.py     the model-composed surface: block union, mapping, url gates
+  scenarios.py   the RLM corpus and the Flex footers, shared with the examples
+  showcase.py    the RLM and Flex demos, scored against a known answer
   web/           the console: index.html, app.css, app.js, self-hosted font
   web/sample/    the gallery's Image/Video/AudioPlayer sources
 examples/

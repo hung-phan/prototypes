@@ -53,114 +53,28 @@ A `.env` (see `.env.example`) and Deno, which `dspy.PythonInterpreter` runs the 
 Neither is installed by this script; it exits with instructions if either is missing.
 """
 
-import random
 import shutil
-import statistics
 import subprocess
 import sys
-from collections import defaultdict
-from dataclasses import dataclass
 
 import dspy
 
 from dspy_bedrock.config import ConfigError, load
 from dspy_bedrock.lm import bedrock_lm, configure
+from dspy_bedrock.scenarios import (
+    QUESTION,
+    SupportAudit,
+    build_tickets,
+    ground_truth,
+    render,
+)
 
 # Big enough that stuffing it into a prompt is visibly a bad idea, small enough that the
 # one contrast Predict call stays cheap. This is the only knob that moves the bill.
-RECORD_COUNT = 1200
 
-REGIONS = ("us-east-1", "us-west-2", "eu-west-1", "ap-south-1")
-SEVERITIES = ("P1", "P2", "P3", "P4")
-CAUSES = (
-    "disk pressure on a single host",
-    "a slow downstream dependency",
-    "a bad config push, rolled back",
-    "a noisy alarm with no customer impact",
-    "connection pool exhaustion under retry storm",
-)
 
 # The planted signal: P1s in one region are far slower and mostly share one root cause.
 # Deterministic, so ground_truth() below is the real answer, not a guess.
-SLOW_REGION = "eu-west-1"
-SLOW_CAUSE = "an expired TLS certificate after an unattended rotation"
-
-QUESTION = (
-    "Across P1 tickets only, which region has the highest median minutes_to_close? "
-    "Report that region, its median in minutes, and in one sentence what its slow P1 "
-    "tickets have in common."
-)
-
-
-@dataclass(frozen=True)
-class Ticket:
-    ticket_id: str
-    day: str
-    region: str
-    severity: str
-    minutes_to_close: int
-    summary: str
-
-
-def build_tickets(count: int = RECORD_COUNT, seed: int = 7) -> list[Ticket]:
-    """The corpus. Seeded, so every run and every test sees the same records."""
-    rng = random.Random(seed)  # noqa: S311 - synthetic demo corpus, not security
-    tickets = []
-
-    for index in range(count):
-        region = rng.choice(REGIONS)
-        severity = rng.choice(SEVERITIES)
-        planted = region == SLOW_REGION and severity == "P1" and rng.random() < 0.8
-
-        tickets.append(
-            Ticket(
-                ticket_id=f"TCK-{index:05d}",
-                day=f"2026-{rng.randint(1, 9):02d}-{rng.randint(1, 28):02d}",
-                region=region,
-                severity=severity,
-                minutes_to_close=(
-                    rng.randint(400, 900) if planted else rng.randint(15, 240)
-                ),
-                summary=SLOW_CAUSE if planted else rng.choice(CAUSES),
-            )
-        )
-
-    return tickets
-
-
-def render(tickets: list[Ticket]) -> str:
-    """One record per line. A format a model can parse with two str.split calls."""
-    return "\n".join(
-        f"{ticket.ticket_id} | {ticket.day} | region={ticket.region} | "
-        f"severity={ticket.severity} | minutes_to_close={ticket.minutes_to_close} | "
-        f"summary={ticket.summary}"
-        for ticket in tickets
-    )
-
-
-def ground_truth(tickets: list[Ticket]) -> dict[str, object]:
-    """The answer, computed here so the RLM run can be scored rather than believed."""
-    by_region: dict[str, list[int]] = defaultdict(list)
-
-    for ticket in tickets:
-        if ticket.severity == "P1":
-            by_region[ticket.region].append(ticket.minutes_to_close)
-
-    medians = {
-        region: statistics.median(minutes) for region, minutes in by_region.items()
-    }
-    worst = max(medians, key=medians.__getitem__)
-    slowest = max(
-        (ticket for ticket in tickets if ticket.severity == "P1"),
-        key=lambda ticket: ticket.minutes_to_close,
-    )
-
-    return {
-        "medians_by_region": medians,
-        "slowest_region": worst,
-        "median_minutes": medians[worst],
-        "slowest_ticket": slowest,
-    }
 
 
 def deno_version() -> str | None:
@@ -217,20 +131,6 @@ your network. It is not a sandbox. This example does not offer it as an option o
 purpose; if you want it, make that choice deliberately."""
 
 
-class SupportAudit(dspy.Signature):
-    """Answer a question about a set of support tickets.
-
-    The tickets are one record per line: ticket id, day, region=, severity=,
-    minutes_to_close=, summary=. Compute numbers exactly rather than estimating them.
-    """
-
-    records: str = dspy.InputField(desc="support ticket records, one per line")
-    question: str = dspy.InputField()
-    slowest_region: str = dspy.OutputField(desc="AWS region name")
-    median_minutes: float = dspy.OutputField(desc="median minutes_to_close for its P1s")
-    common_theme: str = dspy.OutputField(desc="one sentence")
-
-
 def main() -> None:
     tickets = build_tickets()
     records = render(tickets)
@@ -242,10 +142,10 @@ def main() -> None:
     )
     print(f"\nquestion: {QUESTION}")
     print("\n-- ground truth, computed in Python -------------------------------------")
-    print(f"median P1 minutes by region: {truth['medians_by_region']}")
-    print(f"worst region:   {truth['slowest_region']}")
-    print(f"median minutes: {truth['median_minutes']}")
-    print(f"slowest P1:     {truth['slowest_ticket']}")
+    print(f"median P1 minutes by region: {truth.medians_by_region}")
+    print(f"worst region:   {truth.slowest_region}")
+    print(f"median minutes: {truth.median_minutes}")
+    print(f"slowest P1:     {truth.slowest_ticket}")
 
     if deno_version() is None:
         sys.exit(DENO_MISSING)

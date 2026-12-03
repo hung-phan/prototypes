@@ -84,6 +84,36 @@ const DEMOS = [
     surface: true,
   },
   {
+    id: "rlm",
+    path: "rlm",
+    name: "dspy.RLM over 1,200 records",
+    hint: "code narrows the corpus, a sub-LLM reads what survived",
+    blurb:
+      "The same question asked twice over the same 1,200 support tickets: once with "
+      + "dspy.RLM, which writes Python in a sandbox and lets a sub-LLM read only what "
+      + "survived, and once as one prompt holding every record. Both are scored against "
+      + "the real median, which this package computes - so neither answer is graded by "
+      + "another model. Counting is what code is for.",
+    placeholder: "Press send — the question is fixed for this one",
+    seed: "which region has the slowest P1 tickets?",
+    surface: true,
+    slow: true,
+  },
+  {
+    id: "flex",
+    path: "flex",
+    name: "dspy.Flex vs a Python rule",
+    hint: "the implementation is optimizable code, not a prompt",
+    blurb:
+      "Three invoice footers in different conventions, parsed by dspy.Flex and by a "
+      + "hand-written Python rule, with Flex scored against the rule. Flex's "
+      + "named_predictors() is empty: there is no prompt here for an optimizer to tune, "
+      + "because the thing it would improve is a program.",
+    placeholder: "Press send — the footers are fixed for this one",
+    seed: "parse these invoice totals",
+    surface: true,
+  },
+  {
     id: "triage",
     path: "a2ui",
     name: "Incident triage",
@@ -1062,7 +1092,10 @@ async function send(text) {
     const wait = document.createElement("p");
 
     wait.className = "a2ui-waiting";
-    wait.textContent = "composing — the first block lands as soon as its JSON closes…";
+    wait.textContent =
+      current.demo.id === "compose"
+        ? "composing — the first block lands as soon as its JSON closes…"
+        : "running both sides, then scoring them against the real answer…";
     body.appendChild(wait);
   }
 
