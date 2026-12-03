@@ -43,6 +43,9 @@ class TriageSurface(dspy.Signature):
     headline: str = dspy.OutputField(desc="one short line naming the problem")
     severity: str = dspy.OutputField(desc="exactly one of: low, medium, high")
     impact: str = dspy.OutputField(desc="one sentence on who is affected")
+    summary: str = dspy.OutputField(
+        desc="three or four sentences of context for whoever picks this up"
+    )
     first_action: str = dspy.OutputField(desc="the single next step for the on-call")
 
 
@@ -70,6 +73,7 @@ def triage_to_surface(prediction: Any, *, surface_id: str = "triage") -> ui.Comp
                     ui.Text(text=f"severity: {severity}", variant="caption"),
                     ui.Divider(),
                     ui.Text(text=str(getattr(prediction, "impact", "")).strip()),
+                    ui.Text(text=str(getattr(prediction, "summary", "")).strip()),
                     ui.Text(
                         text="next: "
                         + str(getattr(prediction, "first_action", "")).strip(),

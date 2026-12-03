@@ -3,15 +3,80 @@
 A prototype answering one question: **can DSPy 3.5 + LangGraph + Bedrock + AG-UI be
 assembled into a streaming agent architecture, and what does each piece cost?**
 
-Python 3.14, DSPy 3.5.0, LangGraph 1.2, AG-UI 1.0, A2UI 1.0. 242 tests that need no
-AWS and cost nothing, at 100% statement and branch coverage of `src/` — **plus a live
-walkthrough against real Bedrock** (see below).
+Python 3.14, DSPy 3.5.0, LangGraph 1.2, AG-UI 1.0, A2UI 1.0, Textual 8.2. Tests that
+need no AWS and cost nothing, at 100% statement and branch coverage of `src/` — **plus
+a terminal UI and a live walkthrough against real Bedrock** (see below).
 
 ```sh
 make install
 make check      # lint + types + tests + coverage gate
-make demo       # needs .env; costs real Bedrock calls
+make ui         # the terminal UI; needs .env, costs real Bedrock calls
+make demo       # non-interactive walkthrough; same requirements
 ```
+
+## The UI
+
+`make ui` is the demo worth looking at, because the two claims that matter here are
+invisible in a passing test: that tokens arrive *progressively*, and that an A2UI
+surface becomes real widgets the **client** chose.
+
+```
+┌─ dspy-bedrock ───────────── http://127.0.0.1:41947/a2ui ──────────────┐
+│ Customers in the EU report the checkout page spins forever…          │
+├──────────────────────────────┬────────────────────────────────────────┤
+│ streamed tokens              │ A2UI surface                           │
+│ Checkout Page Not Completing │ ╭─ A2UI Card root ────────────────────╮ │
+│ Payment for EU Customers     │ │ Checkout Page Not Completing Pay…   │ │
+│                              │ │ severity: high                      │ │
+│ Customers in the EU are      │ │ ──────────────────────────────────  │ │
+│ experiencing an issue where  │ │ Customers in the EU are unable to…  │ │
+│ the checkout page spins      │ │ Card payments fail at the final…    │ │
+│ indefinitely after they      │ │ next: Investigate the checkout…     │ │
+│ press the pay button…        │ ╰─────────────────────────────────────╯ │
+│                              ├────────────────────────────────────────┤
+│                              │ TEXT_MESSAGE_CONTENT  ×41              │
+│                              │ STATE_SNAPSHOT                         │
+│                              │ CUSTOM → surface incident-live         │
+│                              │ RUN_FINISHED                           │
+└──────────────────────────────┴────────────────────────────────────────┘
+```
+
+It is a Textual app, so the whole client is Python. It starts uvicorn in a thread on
+`127.0.0.1` with **port 0** - the kernel picks a free port, so two can run at once -
+and then talks to its own endpoint over a real socket. The HTTP hop is the point: AG-UI
+is a transport protocol, and calling the module in-process would prove less.
+
+`ui/a2ui_render.py` resolves A2UI's flat id-referencing list into a tree;
+`ui/app.py` maps that tree onto Textual widgets. That mapping is a **closed set** - the
+client half of A2UI's security model. A component the server invents cannot become
+behaviour here; it becomes a visible `<unsupported X>` label, and `Surface.unsupported`
+names it.
+
+### Three things dogfooding the UI found that the tests had not
+
+1. **A cached LM call emits no token events at all.** Re-running the same note replayed
+   from DSPy's cache, so the run went `RUN_STARTED → STATE_SNAPSHOT → CUSTOM →
+   RUN_FINISHED` with not one `TEXT_MESSAGE_*`, and the token pane sat empty. The UI
+   looked broken; it wasn't. `make ui` sets `cache=False` for exactly this reason - a
+   streaming demo with caching on is self-defeating.
+2. **Token streaming is only visible when the output is long.** The triage's short
+   fields arrive from Bedrock in a single provider chunk, so all 10 deltas landed in the
+   same 10 ms - technically streamed, indistinguishable from not. A 3,215-character
+   generation gives 215 deltas spanning 2.69 s. Measured, not assumed:
+
+   | output | deltas | span |
+   |---|---|---|
+   | 4 short triage fields | 10 | 0.00 s |
+   | one long `summary` field | 41 | 0.69 s |
+   | a ~250-word essay | 215 | 2.69 s |
+
+   That is the concrete form of the advice further down: stream node *milestones*
+   unless the output is prose. The UI streams the long `summary` field because the short
+   ones have nothing to show.
+3. **Two fields concatenated into one run of text.** Each `(predictor, field)` is its
+   own AG-UI message, and the first version appended every delta to one string, so the
+   headline ran straight into the summary (`…CustomersCustomers in the EU…`). The pane
+   now keys on `messageId`. A bug you only see by looking at it.
 
 CI runs the same gate. `fail_under` is 95 rather than 100 deliberately: a gate at the
 exact current number makes one defensive line a build failure, and that pressure is
@@ -193,8 +258,12 @@ src/dspy_bedrock/
   sigv4.py       SigV4 transport for the native OpenAI provider
   streaming.py   DSPy stream -> AG-UI events   <- the architecture
   graph.py       LangGraph with async DSPy nodes
-  server.py      AG-UI endpoint (loopback only)
+  server.py      AG-UI endpoint (loopback only): / and /a2ui
   demo.py        end-to-end
+  ui/
+    a2ui_render.py  A2UI flat list -> tree; the renderer-agnostic half
+    agui_client.py  SSE -> decoded AG-UI events
+    app.py          the Textual UI   <- `make ui`
 examples/
   rlm_large_context.py       RLM: code narrows, sub-LLM judges
   flex_optimizable_code.py   Flex: the implementation is optimizable code
@@ -282,9 +351,27 @@ wired up.
 
 ## Configuration
 
-Copy `.env.example` to `.env`. `.env` is gitignored and holds **no credentials**:
-`AWS_PROFILE` names a profile and boto3 resolves SigV4 from it.
-`AWS_BEARER_TOKEN_BEDROCK` is listed commented-out — it *is* a real credential.
+Copy `.env.example` to `.env`. It holds exactly two values:
+
+```sh
+AWS_PROFILE=      # names a profile in ~/.aws/config; boto3 resolves SigV4 from it
+AWS_REGION=
+```
+
+`.env` is gitignored and holds **no credentials**. `AWS_BEARER_TOKEN_BEDROCK` is listed
+commented-out — it *is* a real credential, and SigV4 means you do not need it.
+
+**Model ids are code, not configuration** — `MODEL_ID`, `SUB_MODEL_ID` and
+`OPENAI_MODEL_ID` in `src/dspy_bedrock/config.py`. Which model a route can serve is a
+property of the route: `bedrock-runtime`'s `/openai/v1` endpoint serves only `openai.*`
+ids, Converse serves the rest. An env var that can hold a model the route cannot serve
+just moves the failure to run time, so the constant that each route defaults to is the
+one it can actually use. Override per call with `model_id=`, or
+`dataclasses.replace(load(), model_id=...)`.
+
+A leftover `BEDROCK_MODEL_ID` in your shell now has no effect at all; there is a test
+pinning that, because a stale value silently taking effect is the failure worth
+preventing.
 
 ## Constraints worth knowing
 

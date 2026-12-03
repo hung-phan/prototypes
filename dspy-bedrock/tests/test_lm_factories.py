@@ -97,7 +97,8 @@ def test_bedrock_lm_takes_the_explicit_model_id_over_the_settings_one():
 
 
 def test_bedrock_lm_loads_settings_when_given_none(env_settings):
-    assert bedrock_lm().model == MODEL
+    """The model now comes from the module constant, not the environment."""
+    assert bedrock_lm().model == config.MODEL_ID
 
 
 def test_a_bad_profile_fails_at_construction_rather_than_on_first_call():

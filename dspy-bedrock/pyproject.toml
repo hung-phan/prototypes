@@ -19,6 +19,8 @@ dependencies = [
     "httpx>=0.29.0",
     "a2ui-core>=0.8.0",
     "a2ui-agent-sdk>=0.13.0",
+    "textual>=8.2.8",
+    "httpx-sse>=0.4.3",
 ]
 
 [dependency-groups]
