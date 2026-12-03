@@ -69,7 +69,10 @@ def triage_to_surface(prediction: Any, *, surface_id: str = "triage") -> ui.Comp
         root=ui.Card(
             child=ui.Column(
                 children=[
-                    ui.Text(text=str(getattr(prediction, "headline", "")).strip()),
+                    ui.Text(
+                        text=str(getattr(prediction, "headline", "")).strip(),
+                        extensions={"role": "heading"},
+                    ),
                     ui.Text(text=f"severity: {severity}", variant="caption"),
                     ui.Divider(),
                     ui.Text(text=str(getattr(prediction, "impact", "")).strip()),
@@ -96,12 +99,23 @@ PROVENANCE = {
 }
 
 
-def surface_to_agui(tree: ui.ComponentTree, *, predictor: str = "triage") -> CustomEvent:
+def surface_to_agui(
+    tree: ui.ComponentTree,
+    *,
+    predictor: str = "triage",
+    provenance: dict[str, str] | None = None,
+) -> CustomEvent:
     """Wrap an A2UI surface as the AG-UI event that carries it.
 
     CUSTOM is the right family: AG-UI's own docs put generative-UI specs such as A2UI
     in the passthrough events rather than giving them a dedicated type.
+
+    ``provenance`` maps component id to source field. It defaults to the fixed triage
+    layout's map; a surface the model composed passes ``{}``, because there is no
+    field-per-node to point at - the model chose the nodes.
     """
+    mapping = PROVENANCE if provenance is None else provenance
+
     return CustomEvent(
         name=A2UI_EVENT,
         value={
@@ -109,7 +123,7 @@ def surface_to_agui(tree: ui.ComponentTree, *, predictor: str = "triage") -> Cus
             "surface_id": tree.surface_id,
             "components": json.loads(tree.to_json()),
             "provenance": {
-                node: f"{predictor}.{field}" for node, field in PROVENANCE.items()
+                node: f"{predictor}.{field}" for node, field in mapping.items()
             },
         },
     )

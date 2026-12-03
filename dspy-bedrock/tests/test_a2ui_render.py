@@ -152,7 +152,7 @@ def test_every_renderable_component_resolves_as_supported(component):
 @pytest.mark.parametrize(
     ("entry", "expected"),
     [
-        ({"component": "Button", "id": "root"}, "Button"),
+        ({"component": "Script", "id": "root"}, "Script"),
         ({"component": "WebView", "id": "root"}, "WebView"),
         ({"id": "root"}, "Unsupported"),
     ],
@@ -183,7 +183,17 @@ def test_walk_returns_the_node_and_every_descendant():
             "[hello]",
         ),
         ({"component": "Divider", "id": "root"}, "-" * 36),
-        ({"component": "Button", "id": "root"}, "<unsupported Button>"),
+        ({"component": "Script", "id": "root"}, "<unsupported Script>"),
+        (
+            {
+                "component": "Button",
+                "id": "root",
+                "action": {"functionCall": {"@call": "rollback"}},
+            },
+            "Button(rollback):",
+        ),
+        ({"component": "Icon", "id": "root", "name": "warning"}, "Icon[warning]:"),
+        ({"component": "CheckBox", "id": "root", "label": "done"}, "CheckBox[done]:"),
         ({"component": "Card", "id": "root"}, "Card:"),
     ],
 )
@@ -223,18 +233,18 @@ def test_unsupported_component_names_are_reported_not_silently_dropped():
         {
             "components": [
                 {"component": "Card", "id": "root", "child": "col"},
-                {"component": "Column", "id": "col", "children": ["btn", "chart", "t"]},
-                {"component": "Button", "id": "btn"},
+                {"component": "Column", "id": "col", "children": ["scr", "chart", "t"]},
+                {"component": "Script", "id": "scr"},
                 {"component": "Chart", "id": "chart"},
                 {"component": "Text", "id": "t", "text": "fine"},
             ]
         }
     )
 
-    assert surface.unsupported == ("Button", "Chart")
+    assert surface.unsupported == ("Script", "Chart")
     assert surface.surface_id == ""
     assert to_lines(surface.root)[2:] == [
-        "    <unsupported Button>",
+        "    <unsupported Script>",
         "    <unsupported Chart>",
         "    fine",
     ]

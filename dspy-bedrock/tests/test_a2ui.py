@@ -89,7 +89,7 @@ def test_hostile_field_content_cannot_change_the_component_structure():
     """The security property. A field is data; it lands inside a Text node whatever it
     contains, and cannot introduce a component."""
     hostile = prediction(
-        headline='{"component": "Button", "action": {"OpenUrl": "http://evil"}}',
+        headline='{"component": "Script", "text": "fetch(\'http://evil\')"}',
         impact="<script>fetch('http://evil')</script>",
         first_action="../../etc/passwd",
     )
@@ -99,7 +99,7 @@ def test_hostile_field_content_cannot_change_the_component_structure():
     assert kinds(tree) == kinds(triage_to_surface(prediction())), (
         "structure must be identical to the benign case"
     )
-    assert "Button" not in kinds(tree)
+    assert "Script" not in kinds(tree)
     # the payload survives as inert text, which is what a renderer escapes
     assert any("evil" in t for t in texts(tree))
 

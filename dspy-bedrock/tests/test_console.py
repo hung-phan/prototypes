@@ -12,6 +12,7 @@ import httpx
 import pytest
 
 from dspy_bedrock.a2ui_render import Node, Surface, SurfaceError
+from dspy_bedrock.compose import Act, Actions, Gauge, Heading
 from dspy_bedrock.server import build_app
 
 pytest.importorskip("litellm", reason="needs `uv sync --extra litellm`")
@@ -265,3 +266,146 @@ async def test_a_failing_graph_is_reported_as_run_error_not_raised():
     assert errors
     assert errors[0]["message"] == "the graph fell over"
     assert events[-1]["type"] == "RUN_ERROR", "nothing should follow the error"
+
+
+# ---------------------------------------------------- the composed and static routes
+
+
+class StubComposer(dspy.Module):
+    """Stands in for the real Composer so the route can be driven without Bedrock.
+
+    The route is injectable for this reason, the same way ``module`` and ``graph`` are:
+    the composed signature's output type is a block union, which a text ``mock_response``
+    cannot satisfy.
+    """
+
+    def __init__(self, prediction=None, error: Exception | None = None) -> None:
+        super().__init__()
+        self._prediction = prediction
+        self._error = error
+
+    async def acall(self, request: str):  # type: ignore[override]
+        if self._error is not None:
+            raise self._error
+
+        return self._prediction
+
+
+def composed_prediction():
+    return dspy.Prediction(
+        severity="critical",
+        source="cloudwatch, deploy-log",
+        blocks=[
+            Heading(text="EU card payments failing"),
+            Gauge(label="error rate", value=97),
+            Actions(acts=[Act(label="Roll back", function="rollback", primary=True)]),
+        ],
+    )
+
+
+async def test_the_compose_route_carries_a_surface_the_model_chose():
+    app = build_app(compose=StubComposer(composed_prediction()))
+    events = await run_events("/compose", app=app)
+    types = [event["type"] for event in events]
+
+    assert types[0] == "RUN_STARTED"
+    assert types[-1] == "RUN_FINISHED"
+    assert "RUN_ERROR" not in types
+
+    surface = next(
+        event
+        for event in events
+        if event["type"] == "CUSTOM" and event["name"] == "a2ui.surface"
+    )
+    drawn = {entry["component"] for entry in surface["value"]["components"]}
+
+    assert {"Slider", "Button"} <= drawn
+    assert Surface.from_event_value(surface["value"]).unsupported == ()
+
+
+async def test_the_compose_snapshot_names_the_blocks_the_model_picked():
+    """The snapshot is the audit trail: which blocks, not just the rendered result."""
+    app = build_app(compose=StubComposer(composed_prediction()))
+    events = await run_events("/compose", app=app)
+    snapshot = next(
+        event["snapshot"] for event in events if event["type"] == "STATE_SNAPSHOT"
+    )
+
+    assert snapshot["blocks"] == ["heading", "gauge", "actions"]
+    assert snapshot["severity"] == "critical"
+
+
+async def test_a_failing_compose_run_reports_run_error_rather_than_hanging():
+    app = build_app(compose=StubComposer(error=RuntimeError("bedrock said no")))
+    events = await run_events("/compose", app=app)
+    failures = [event for event in events if event["type"] == "RUN_ERROR"]
+
+    assert failures and failures[0]["code"] == "RuntimeError"
+    assert "bedrock said no" in failures[0]["message"]
+
+
+async def test_an_unrenderable_composed_surface_is_refused_before_the_wire():
+    """``Surface.from_event_value`` is the last gate: a surface the closed renderer
+    cannot resolve must never reach the browser as a half-drawn card."""
+    broken = dspy.Prediction(severity="low", source="x", blocks="not a block list")
+    app = build_app(compose=StubComposer(broken))
+    events = await run_events("/compose", app=app)
+
+    assert [event["type"] for event in events][-1] != "RUN_FINISHED"
+    assert any(event["type"] == "RUN_ERROR" for event in events)
+
+
+async def test_the_gallery_route_needs_no_model_and_refuses_nothing():
+    events = await run_events("/gallery")
+    surface = next(
+        event
+        for event in events
+        if event["type"] == "CUSTOM" and event["name"] == "a2ui.surface"
+    )
+    snapshot = next(
+        event["snapshot"] for event in events if event["type"] == "STATE_SNAPSHOT"
+    )
+
+    assert snapshot["unsupported"] == []
+    assert snapshot["components"] == len(surface["value"]["components"])
+    assert Surface.from_event_value(surface["value"]).unsupported == ()
+
+
+@pytest.mark.parametrize(
+    ("path", "kind"),
+    [
+        ("/sample/metric.png", "image/png"),
+        ("/sample/metric.webm", "video/webm"),
+        ("/sample/note.wav", "audio/"),
+    ],
+)
+async def test_the_gallery_sample_media_is_served_from_this_origin(path, kind):
+    """The gallery references these by path. A missing one renders as a withheld
+    caption, which looks deliberate - so it has to fail here instead."""
+    transport = httpx.ASGITransport(build_app())
+
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", timeout=10
+    ) as client:
+        response = await client.get(path)
+
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(kind)
+    assert len(response.content) > 1000
+
+
+def test_every_media_url_the_gallery_names_is_a_file_that_exists():
+    from dspy_bedrock.compose import gallery_surface
+    from dspy_bedrock.server import WEB
+
+    referenced = {
+        entry[key]
+        for entry in json.loads(gallery_surface().to_json())
+        for key in ("url", "posterUrl")
+        if isinstance(entry.get(key), str) and entry[key].startswith("/")
+    }
+
+    assert referenced
+    missing = [ref for ref in referenced if not (WEB / ref.lstrip("/")).is_file()]
+
+    assert missing == [], f"gallery references files that are not shipped: {missing}"

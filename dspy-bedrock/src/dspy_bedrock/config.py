@@ -23,6 +23,15 @@ SUB_MODEL_ID = "us.amazon.nova-lite-v1:0"
 # Only openai.* ids are served on bedrock-runtime's /openai/v1 endpoint.
 OPENAI_MODEL_ID = "openai.gpt-oss-20b-1:0"
 
+# Composing a surface is the one route where model strength shows: it has to invent a
+# coherent set of backend readings AND pick a varied block structure in one pass. The
+# nova-lite answer is valid but generic ("Deploy ID: 12345"), which reads as a mock
+# rather than as a console. Worth ~20s and the extra cost on a route called once.
+COMPOSE_MODEL_ID = "us.anthropic.claude-sonnet-4-6"
+
+# A composed surface is a dozen nested objects, and 1024 silently truncates it mid-block.
+COMPOSE_MAX_TOKENS = 4096
+
 
 class ConfigError(RuntimeError):
     pass

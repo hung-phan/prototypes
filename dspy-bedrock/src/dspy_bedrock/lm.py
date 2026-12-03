@@ -7,7 +7,13 @@ engine, which is the route most existing Bedrock code already uses.
 
 import dspy
 
-from dspy_bedrock.config import OPENAI_MODEL_ID, Settings, load
+from dspy_bedrock.config import (
+    COMPOSE_MAX_TOKENS,
+    COMPOSE_MODEL_ID,
+    OPENAI_MODEL_ID,
+    Settings,
+    load,
+)
 from dspy_bedrock.engine import AsyncBedrockConverseEngine, BedrockConverseEngine
 
 
@@ -41,6 +47,7 @@ def bedrock_lm(
 def bedrock_lm_via_litellm(
     settings: Settings | None = None,
     *,
+    model_id: str | None = None,
     temperature: float = 0.0,
     max_tokens: int = 1024,
     **litellm_kwargs,
@@ -68,7 +75,7 @@ def bedrock_lm_via_litellm(
     settings = settings or load()
 
     return dspy.LM(
-        f"bedrock/{settings.model_id}",
+        f"bedrock/{model_id or settings.model_id}",
         engine="litellm",
         aws_region_name=settings.region,
         aws_profile_name=settings.profile,
@@ -85,6 +92,18 @@ def configure_litellm(settings: Settings | None = None, **kwargs) -> dspy.LM:
     dspy.configure(lm=lm, adapter=dspy.ChatAdapter(use_json_adapter_fallback=False))
 
     return lm
+
+
+def compose_lm(settings: Settings | None = None, **kwargs) -> dspy.LM:
+    """The LM for the surface-composing route. See ``config.COMPOSE_MODEL_ID`` for why
+    it is not the one every other route uses."""
+    return bedrock_lm_via_litellm(
+        settings,
+        model_id=COMPOSE_MODEL_ID,
+        max_tokens=COMPOSE_MAX_TOKENS,
+        cache=False,
+        **kwargs,
+    )
 
 
 def openai_bedrock_lm(
