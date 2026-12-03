@@ -5,6 +5,9 @@ Route B (``bedrock_lm_via_litellm``) uses DSPy's optional litellm compatibility
 engine, which is the route most existing Bedrock code already uses.
 """
 
+from contextlib import AbstractContextManager
+from typing import Any
+
 import dspy
 
 from dspy_bedrock.config import (
@@ -103,6 +106,22 @@ def compose_lm(settings: Settings | None = None, **kwargs) -> dspy.LM:
         max_tokens=COMPOSE_MAX_TOKENS,
         cache=False,
         **kwargs,
+    )
+
+
+def compose_context(settings: Settings | None = None) -> AbstractContextManager[Any]:
+    """The composing route's LM *and* adapter, so it does not inherit either.
+
+    Pinning the adapter is not tidiness, it is a request count. Bedrock refuses
+    litellm's native structured output for the composing model, so DSPy's default
+    adapter spends two requests per run: one carrying a `json_schema` `response_format`,
+    then litellm's retry without it. Measured 2 calls against 1 with the fallback off.
+    `configure_litellm` installs that globally, but a caller who skips it would
+    silently pay double.
+    """
+    return dspy.context(
+        lm=compose_lm(settings),
+        adapter=dspy.ChatAdapter(use_json_adapter_fallback=False),
     )
 
 

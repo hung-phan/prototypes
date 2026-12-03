@@ -22,6 +22,7 @@ to a host of someone else's choosing - ``Link.url`` is validated to http(s) here
 confirmed by the human in the client rather than auto-navigated.
 """
 
+import re
 from types import SimpleNamespace
 from typing import Annotated, Literal, get_args
 from urllib.parse import urlparse
@@ -238,7 +239,8 @@ class ComposeSurface(dspy.Signature):
 
     Keep it internally consistent: the numbers should tell one story and the times
     should line up. Never say you lack access, never mention being a model, never leave
-    a placeholder or a TODO.
+    a placeholder or a TODO. Write plain prose, not markdown: there is no markdown
+    renderer here, so `**bold**` and backticks arrive as literal punctuation.
 
     Then compose the reply as a surface, choosing the blocks this particular answer
     needs: a gauge for anything you would quote as a percentage or a utilisation, facts
@@ -308,10 +310,25 @@ def safe_media_url(url: str) -> str:
     return candidate if candidate.startswith("/") else ""
 
 
+# `**bold**` and backticks in a Text node render as literal punctuation, because the
+# renderer sets textContent - which is exactly what keeps a surface from carrying markup.
+# So the markers are stripped rather than interpreted: turning them into HTML would
+# reopen the hole that textContent closes. Only paired `**`, `__` and backticks go; a
+# lone `*` is left alone because it is more often a glob or a footnote than emphasis.
+_EMPHASIS = re.compile(r"\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`", re.DOTALL)
+
+
+def plain(value: str) -> str:
+    """Drop markdown emphasis the model added out of habit, keeping the words."""
+    return _EMPHASIS.sub(
+        lambda m: next(g for g in m.groups() if g is not None), value or ""
+    )
+
+
 def _text(value: str, *, variant: Variant = "body", role: str = "") -> ui.Text:
     """A2UI's basic Text has only caption/body, so hierarchy rides in an extension."""
     return ui.Text(
-        text=(value or "").strip(),
+        text=plain(value).strip(),
         variant=variant,
         extensions={"role": role} if role in ROLES else None,
     )
@@ -377,7 +394,8 @@ def _block_to_component(block: Block) -> ui.ComponentBuilderNode | None:
 
         case Checklist():
             boxes = [
-                ui.CheckBox(label=step.label, value=step.done) for step in block.steps
+                ui.CheckBox(label=plain(step.label), value=step.done)
+                for step in block.steps
             ]
 
             if not boxes:
@@ -389,7 +407,7 @@ def _block_to_component(block: Block) -> ui.ComponentBuilderNode | None:
 
         case Choices():
             options = [
-                ui.ChoicePickerOption(label=option.label, value=option.value)
+                ui.ChoicePickerOption(label=plain(option.label), value=option.value)
                 for option in block.options
             ]
 
@@ -412,7 +430,7 @@ def _block_to_component(block: Block) -> ui.ComponentBuilderNode | None:
 
         case Reply():
             return ui.TextField(
-                label=block.label,
+                label=plain(block.label),
                 value="",
                 placeholder=block.placeholder,
                 variant="longText" if block.long else "shortText",
@@ -447,7 +465,7 @@ def _block_to_component(block: Block) -> ui.ComponentBuilderNode | None:
         case Panels():
             tabs = [
                 ui.TabItem(
-                    title=panel.title or "detail",
+                    title=plain(panel.title) or "detail",
                     child=ui.Column(
                         children=[_text(panel.body), *_fact_list(panel.rows)]
                     ),
