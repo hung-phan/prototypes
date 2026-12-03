@@ -1,8 +1,11 @@
-"""An AG-UI endpoint over the DSPy-on-Bedrock stack.
+"""An AG-UI endpoint over the DSPy-on-Bedrock stack, and the web page that reads it.
 
 Any HTTP endpoint that accepts a ``RunAgentInput`` and streams AG-UI events is an
 AG-UI agent, so this is deliberately thin: the protocol work lives in
 ``streaming.dspy_stream_to_agui``.
+
+``GET /`` serves the console in ``web/``, which consumes ``POST /a2ui`` over SSE from
+the browser. Same origin, so no CORS and no second server.
 
 Binds loopback only. This is a local demo with no authentication, so it must not be
 reachable off the machine; ``DEFAULT_HOST`` is ``127.0.0.1`` and ``serve`` refuses a
@@ -13,20 +16,30 @@ need it from another machine, use an SSH local port-forward, not a wider bind.
 import ipaddress
 import uuid
 from collections.abc import AsyncIterator
+from pathlib import Path
 from types import SimpleNamespace
 
 import dspy
-from ag_ui.core import RunAgentInput, RunFinishedEvent, StateSnapshotEvent
+from ag_ui.core import (
+    RunAgentInput,
+    RunErrorEvent,
+    RunFinishedEvent,
+    StateSnapshotEvent,
+)
 from ag_ui.encoder import EventEncoder
 from fastapi import FastAPI, Request
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.staticfiles import StaticFiles
 
+from dspy_bedrock.a2ui_render import Surface, SurfaceError
 from dspy_bedrock.a2ui_ui import A2uiTriage, surface_to_agui, triage_to_surface
 from dspy_bedrock.graph import Draft
 from dspy_bedrock.streaming import dspy_stream_to_agui, stream_module
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
+
+WEB = Path(__file__).parent / "web"
 
 
 def _question_from(run_input: RunAgentInput) -> str:
@@ -44,14 +57,18 @@ def build_app(module: dspy.Module | None = None) -> FastAPI:
     """``module`` is injectable so tests can drive the endpoint without Bedrock."""
     app = FastAPI(title="dspy-bedrock AG-UI agent")
     program = module if module is not None else dspy.Predict(Draft)
-    streamed = stream_module(program, fields=[("", "answer")])
 
     @app.post("/")
     async def run_agent(run_input: RunAgentInput, request: Request):
         encoder = EventEncoder(accept=request.headers.get("accept", ""))
 
         async def events() -> AsyncIterator[str]:
-            stream = streamed(question=_question_from(run_input))
+            # a streamified module is SINGLE USE: its StreamListener keeps per-run state
+            # and a reused one yields zero deltas on every run after the first, whatever
+            # the prompt. Build it per request.
+            stream = stream_module(program, fields=[("", "answer")])(
+                question=_question_from(run_input)
+            )
 
             async for event in dspy_stream_to_agui(
                 stream,
@@ -63,9 +80,6 @@ def build_app(module: dspy.Module | None = None) -> FastAPI:
         return StreamingResponse(events(), media_type=encoder.get_content_type())
 
     triage = A2uiTriage()
-    # summary is the long field, so it is the one where token streaming is visible;
-    # the short fields arrive in a single provider chunk
-    streamed_triage = stream_module(triage, fields=[("", "headline"), ("", "summary")])
 
     @app.post("/a2ui")
     async def run_triage(run_input: RunAgentInput, request: Request):
@@ -77,7 +91,12 @@ def build_app(module: dspy.Module | None = None) -> FastAPI:
         encoder = EventEncoder(accept=request.headers.get("accept", ""))
 
         async def events() -> AsyncIterator[str]:
-            stream = streamed_triage(note=_question_from(run_input))
+            # summary is the long field, so it is the one where token streaming is
+            # visible; the short fields arrive in a single provider chunk. Built per
+            # request because a streamified module cannot be reused (see above).
+            stream = stream_module(triage, fields=[("", "headline"), ("", "summary")])(
+                note=_question_from(run_input)
+            )
             snapshot: dict[str, object] = {}
 
             async for event in dspy_stream_to_agui(
@@ -89,18 +108,36 @@ def build_app(module: dspy.Module | None = None) -> FastAPI:
                     snapshot = dict(event.snapshot or {})
 
                 if isinstance(event, RunFinishedEvent) and snapshot:
-                    tree = triage_to_surface(
-                        SimpleNamespace(**snapshot), surface_id="incident-live"
+                    surface_event = surface_to_agui(
+                        triage_to_surface(
+                            SimpleNamespace(**snapshot), surface_id="incident-live"
+                        )
                     )
-                    yield encoder.encode(surface_to_agui(tree))
+
+                    # never put a surface on the wire the closed renderer cannot draw
+                    try:
+                        Surface.from_event_value(surface_event.value)
+                    except SurfaceError as error:
+                        yield encoder.encode(
+                            RunErrorEvent(message=f"unrenderable surface: {error}")
+                        )
+                    else:
+                        yield encoder.encode(surface_event)
 
                 yield encoder.encode(event)
 
         return StreamingResponse(events(), media_type=encoder.get_content_type())
 
+    @app.get("/")
+    async def console() -> FileResponse:
+        return FileResponse(WEB / "index.html")
+
     @app.get("/healthz")
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
+
+    # last: a mount at "/" catches every path the routes above did not claim
+    app.mount("/", StaticFiles(directory=WEB), name="web")
 
     return app
 
@@ -124,7 +161,11 @@ def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:
             f"stays on loopback. Use an SSH local port-forward to reach it remotely."
         )
 
-    from dspy_bedrock.lm import configure
+    from dspy_bedrock.lm import configure_litellm
 
-    configure()
+    # cache=False or a repeated note replays from cache, which emits no token deltas at
+    # all and leaves the console's record pane empty with nothing actually wrong
+    configure_litellm(cache=False)
+
+    print(f"console on http://{host}:{port}")
     uvicorn.run(build_app(), host=host, port=port)

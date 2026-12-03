@@ -1,22 +1,18 @@
-"""The UI's own pieces: the /a2ui route, the A2UI-to-Textual mapping, and the bind.
+"""The server side of the console: the /a2ui run, and the page itself being served.
 
-No sockets and no AWS: the route is driven over an ASGI transport and the widget
-mapping is pure. The one test that does open a socket asserts it is on loopback, which
-is the whole reason it is worth opening.
+No sockets and no AWS: everything runs over an ASGI transport. The A2UI-to-DOM mapping
+lives in web/app.js and is exercised by driving a real browser, not from here.
 """
 
 import json
+from pathlib import Path
 
 import dspy
 import httpx
 import pytest
-from textual.containers import Horizontal, Vertical
-from textual.widgets import Label, Rule
 
-from dspy_bedrock.a2ui_ui import surface_to_agui, triage_to_surface
+from dspy_bedrock.a2ui_render import Node, Surface, SurfaceError
 from dspy_bedrock.server import build_app
-from dspy_bedrock.ui.a2ui_render import Node, Surface
-from dspy_bedrock.ui.app import LOOPBACK, LoopbackServer, node_widgets
 
 pytest.importorskip("litellm", reason="needs `uv sync --extra litellm`")
 
@@ -54,9 +50,9 @@ def fake_lm() -> dspy.LM:
     )
 
 
-async def run_events(path: str = "/a2ui") -> list[dict]:
+async def run_events(path: str = "/a2ui", app=None) -> list[dict]:
     """POST a run and collect the decoded SSE payloads."""
-    transport = httpx.ASGITransport(build_app())
+    transport = httpx.ASGITransport(app if app is not None else build_app())
     body = {
         "threadId": "t1",
         "runId": "r1",
@@ -148,75 +144,81 @@ async def test_the_long_field_is_streamed_as_tokens():
     assert "twenty minutes ago" in deltas
 
 
-def text_node(text: str, variant: str = "body") -> Node:
-    return Node(component="Text", id="t", text=text, variant=variant)
+async def test_the_console_page_is_served_at_the_root():
+    transport = httpx.ASGITransport(build_app())
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
+        page = await c.get("/")
+        css = await c.get("/app.css")
+        js = await c.get("/app.js")
+
+    assert page.status_code == 200
+    assert "text/html" in page.headers["content-type"]
+    assert "select rail" in page.text
+    assert css.status_code == 200
+    assert js.status_code == 200
 
 
-def test_a_text_node_becomes_one_label():
-    widgets = node_widgets(text_node("hello"))
+async def test_the_self_hosted_font_is_served_so_the_page_needs_no_cdn():
+    transport = httpx.ASGITransport(build_app())
 
-    assert len(widgets) == 1
-    assert isinstance(widgets[0], Label)
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
+        font = await c.get("/fonts/archivo-narrow-latin.woff2")
 
-
-def test_a_caption_gets_its_own_class_so_it_can_be_styled_apart():
-    assert "a2ui-caption" in node_widgets(text_node("x", "caption"))[0].classes
-    assert "a2ui-text" in node_widgets(text_node("x"))[0].classes
+    assert font.status_code == 200
+    assert len(font.content) > 1000
 
 
-def test_a_divider_becomes_a_rule():
-    assert isinstance(node_widgets(Node(component="Divider", id="d"))[0], Rule)
+async def test_healthz_survives_the_static_mount_at_the_root():
+    """A mount at "/" swallows every path declared after it, so route order matters."""
+    transport = httpx.ASGITransport(build_app())
+
+    async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
+        health = await c.get("/healthz")
+
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
 
 
-@pytest.mark.parametrize(
-    ("component", "container"),
-    [("Card", Vertical), ("Column", Vertical), ("Row", Horizontal)],
-)
-def test_containers_map_onto_textual_containers(component, container):
-    node = Node(component=component, id="c", children=(text_node("a"), text_node("b")))
+async def test_the_page_references_no_remote_origin():
+    """It is a loopback tool; a runtime CDN fetch would make it need the network."""
+    page = (Path(__file__).parent.parent / "src/dspy_bedrock/web/index.html").read_text()
+    css = (Path(__file__).parent.parent / "src/dspy_bedrock/web/app.css").read_text()
 
-    widgets = node_widgets(node)
-
-    assert len(widgets) == 1
-    assert isinstance(widgets[0], container)
+    for source in (page, css):
+        assert "http://" not in source.replace("http://www.w3.org", "")
+        assert "https://" not in source
 
 
-def test_an_unsupported_component_becomes_a_visible_label_not_behaviour():
-    """The client half of A2UI's security model: a component the server invents can
-    only ever become text here, never a widget with behaviour."""
-    node = Node(component="Script", id="s", supported=False)
+async def test_two_runs_in_one_process_both_stream_tokens():
+    """A streamified module is single use: its StreamListener keeps per-run state, so a
+    reused one yields zero deltas on every run after the first whatever the prompt. The
+    route builds one per request, and this is the regression guard."""
+    app = build_app()
 
-    widgets = node_widgets(node)
+    counts = []
 
-    assert len(widgets) == 1
-    assert isinstance(widgets[0], Label)
-    assert "a2ui-unsupported" in widgets[0].classes
-    assert "Script" in str(widgets[0].content)
+    for _ in range(2):
+        events = await run_events(app=app)
+        counts.append(sum(1 for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"))
 
-
-def test_a_real_surface_maps_end_to_end_without_unsupported_nodes():
-    prediction = dspy.Prediction(
-        headline="h", severity="high", impact="i", summary="s", first_action="a"
-    )
-    event = surface_to_agui(triage_to_surface(prediction))
-    surface = Surface.from_event_value(event.value)
-
-    widgets = node_widgets(surface.root)
-
-    assert surface.unsupported == ()
-    assert len(widgets) == 1
+    assert counts[0] > 0
+    assert counts[1] > 0, f"the second run streamed nothing: {counts}"
 
 
-def test_the_demo_server_binds_loopback_on_a_kernel_chosen_port():
-    """port 0 so two of these can run at once; loopback because the endpoint has no
-    authentication."""
-    server = LoopbackServer()
+async def test_an_unrenderable_surface_becomes_a_run_error_not_a_bad_payload(monkeypatch):
+    """The server validates with the same resolver the client uses, so a surface the
+    closed renderer could not draw never reaches the wire."""
+    from dspy_bedrock import server
 
-    try:
-        host, port = server._socket.getsockname()[:2]
+    def refuse(_value):
+        raise SurfaceError("synthetic")
 
-        assert host == LOOPBACK == "127.0.0.1"
-        assert port > 0
-        assert server.url("/a2ui") == f"http://127.0.0.1:{port}/a2ui"
-    finally:
-        server._socket.close()
+    monkeypatch.setattr(server.Surface, "from_event_value", staticmethod(refuse))
+
+    events = await run_events()
+    errors = [e for e in events if e["type"] == "RUN_ERROR"]
+
+    assert errors
+    assert "unrenderable surface" in errors[0]["message"]
+    assert not [e for e in events if e["type"] == "CUSTOM"]

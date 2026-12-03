@@ -9,3 +9,7 @@ gepa_logs/
 *.egg-info/
 htmlcov/
 .coverage
+
+# design-tool working material: captures and generated comps, not source
+.impeccable/review/
+.impeccable/mocks/
