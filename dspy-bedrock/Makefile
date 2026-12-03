@@ -1,4 +1,4 @@
-.PHONY: help install fmt lint types test test-cov check demo clean
+.PHONY: help install fmt lint types test test-cov check demo ui clean
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-12s %s\n", $$1, $$2}'
@@ -28,6 +28,9 @@ check: lint types test-cov ## lint + types + tests + the coverage gate
 
 demo: ## end-to-end demo; needs .env and real Bedrock credentials
 	uv run python -m dspy_bedrock.demo
+
+ui: ## terminal UI over the stack; needs .env and real Bedrock credentials
+	uv run --extra litellm python -m dspy_bedrock.ui.app
 
 clean:
 	rm -rf .pytest_cache .ruff_cache .coverage htmlcov

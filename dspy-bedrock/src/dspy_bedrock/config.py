@@ -1,10 +1,27 @@
-"""Settings loaded from .env. Credentials are never read here - AWS_PROFILE names a
-profile and boto3 resolves credentials from it."""
+"""Settings. Only the AWS profile and region come from .env; the model ids live here.
+
+Credentials are never read here - AWS_PROFILE names a profile in ~/.aws/config and
+boto3 resolves the actual credentials from it.
+
+Model ids are code, not configuration. Which model a route can use is a property of
+the route (the OpenAI-compatible endpoint serves only ``openai.*``, Converse serves the
+rest), so an env var that can hold a model the route cannot serve only moves the failure
+to run time. Change these constants, or pass ``model_id=`` to the factory.
+"""
 
 import os
 from dataclasses import dataclass
 
 from dotenv import load_dotenv
+
+# Converse and the litellm route. Cheap, fast, and streams.
+MODEL_ID = "us.amazon.nova-lite-v1:0"
+
+# RLM sub-queries and GEPA reflection, where the call count is high.
+SUB_MODEL_ID = "us.amazon.nova-lite-v1:0"
+
+# Only openai.* ids are served on bedrock-runtime's /openai/v1 endpoint.
+OPENAI_MODEL_ID = "openai.gpt-oss-20b-1:0"
 
 
 class ConfigError(RuntimeError):
@@ -15,11 +32,11 @@ class ConfigError(RuntimeError):
 class Settings:
     profile: str
     region: str
-    model_id: str
-    sub_model_id: str
+    model_id: str = MODEL_ID
+    sub_model_id: str = SUB_MODEL_ID
 
 
-_KEYS = ("AWS_PROFILE", "AWS_REGION", "BEDROCK_MODEL_ID", "BEDROCK_SUB_MODEL_ID")
+_KEYS = ("AWS_PROFILE", "AWS_REGION")
 
 
 def load(**overrides: str) -> Settings:
@@ -35,23 +52,17 @@ def load(**overrides: str) -> Settings:
             f"unknown override(s) {unknown}; expected any of {sorted(allowed)}"
         )
 
-    def value_of(key: str) -> str:
-        return (overrides.get(key.lower()) or os.environ.get(key, "")).strip()
-
     def required(key: str) -> str:
-        if not (value := value_of(key)):
+        value = (overrides.get(key.lower()) or os.environ.get(key, "")).strip()
+
+        if not value:
             raise ConfigError(
-                f"{key} is not set. Copy .env.example to .env and fill it in; "
-                f"see README.md for which Bedrock model ids work."
+                f"{key} is not set. Copy .env.example to .env and fill it in."
             )
 
         return value
 
-    model_id = required("BEDROCK_MODEL_ID")
-
     return Settings(
         profile=required("AWS_PROFILE"),
         region=required("AWS_REGION"),
-        model_id=model_id,
-        sub_model_id=value_of("BEDROCK_SUB_MODEL_ID") or model_id,
     )

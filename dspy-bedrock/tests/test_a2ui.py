@@ -131,7 +131,7 @@ def test_the_signature_asks_for_data_not_ui():
     """If an output field ever becomes a UI blob, the security property is gone."""
     fields = set(TriageSurface.output_fields)
 
-    assert fields == {"headline", "severity", "impact", "first_action"}
+    assert fields == {"headline", "severity", "impact", "summary", "first_action"}
     assert not any(
         word in name for name in fields for word in ("component", "ui", "html", "json")
     )
@@ -145,6 +145,7 @@ REPLY = (
     "[[ ## headline ## ]]\nCheckout returns 500\n\n"
     "[[ ## severity ## ]]\nhigh\n\n"
     "[[ ## impact ## ]]\nAll EU customers cannot pay.\n\n"
+    "[[ ## summary ## ]]\nCard payments fail at the final step.\n\n"
     "[[ ## first_action ## ]]\nRoll back the payment service.\n\n"
     "[[ ## completed ## ]]"
 )

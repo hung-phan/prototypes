@@ -7,14 +7,20 @@ import dataclasses
 import pytest
 
 from dspy_bedrock import config
-from dspy_bedrock.config import ConfigError, Settings, load
+from dspy_bedrock.config import (
+    MODEL_ID,
+    OPENAI_MODEL_ID,
+    SUB_MODEL_ID,
+    ConfigError,
+    Settings,
+    load,
+)
 
-REQUIRED = ("AWS_PROFILE", "AWS_REGION", "BEDROCK_MODEL_ID")
-VALUES = {
-    "AWS_PROFILE": "example-profile",
-    "AWS_REGION": "us-east-1",
-    "BEDROCK_MODEL_ID": "amazon.nova-lite-v1:0",
-}
+REQUIRED = ("AWS_PROFILE", "AWS_REGION")
+VALUES = {"AWS_PROFILE": "example-profile", "AWS_REGION": "us-east-1"}
+
+# model ids used to come from here; a leftover one must not quietly take effect again
+RETIRED = ("BEDROCK_MODEL_ID", "BEDROCK_SUB_MODEL_ID")
 
 
 @pytest.fixture(autouse=True)
@@ -23,7 +29,7 @@ def hermetic_env(monkeypatch):
     a test that passes only because that file exists is a test of the machine."""
     monkeypatch.setattr(config, "load_dotenv", lambda *_, **__: None)
 
-    for key in (*REQUIRED, "BEDROCK_SUB_MODEL_ID"):
+    for key in (*REQUIRED, *RETIRED):
         monkeypatch.delenv(key, raising=False)
 
 
@@ -51,69 +57,73 @@ def test_a_whitespace_only_value_counts_as_missing(monkeypatch, key):
 
 
 def test_values_are_stripped(monkeypatch):
-    fill(
-        monkeypatch,
-        AWS_PROFILE=" example-profile\n",
-        AWS_REGION="\tus-west-2 ",
-        BEDROCK_MODEL_ID=" amazon.nova-pro-v1:0 ",
-    )
+    fill(monkeypatch, AWS_PROFILE=" example-profile\n", AWS_REGION="\tus-west-2 ")
 
-    assert load() == Settings(
-        profile="example-profile",
-        region="us-west-2",
-        model_id="amazon.nova-pro-v1:0",
-        sub_model_id="amazon.nova-pro-v1:0",
-    )
+    assert load() == Settings(profile="example-profile", region="us-west-2")
+
+
+def test_only_the_aws_pair_comes_from_the_environment(monkeypatch):
+    """The model ids are code. A stale BEDROCK_MODEL_ID in someone's shell must have no
+    effect at all, rather than silently selecting a model the route cannot serve."""
+    fill(monkeypatch)
+    monkeypatch.setenv("BEDROCK_MODEL_ID", "some.retired-model")
+    monkeypatch.setenv("BEDROCK_SUB_MODEL_ID", "another.retired-model")
+
+    settings = load()
+
+    assert settings.model_id == MODEL_ID
+    assert settings.sub_model_id == SUB_MODEL_ID
+
+
+def test_the_model_ids_default_from_the_module_constants(monkeypatch):
+    fill(monkeypatch)
+
+    assert load() == Settings(profile="example-profile", region="us-east-1")
+    assert load().model_id == MODEL_ID
+
+
+def test_the_model_constants_suit_the_routes_that_use_them():
+    """The OpenAI-compatible endpoint serves only openai.* ids; Converse serves the
+    rest. Swapping one constant for the other is the mistake this catches."""
+    assert OPENAI_MODEL_ID.startswith("openai.")
+    assert not MODEL_ID.startswith("openai.")
+    assert not SUB_MODEL_ID.startswith("openai.")
 
 
 def test_overrides_win_over_the_environment(monkeypatch):
     fill(monkeypatch)
 
-    settings = load(
-        aws_profile="other-profile",
-        aws_region="eu-west-1",
-        bedrock_model_id="other.model",
-    )
+    settings = load(aws_profile="other-profile", aws_region="eu-west-1")
 
-    assert settings == Settings(
-        profile="other-profile",
-        region="eu-west-1",
-        model_id="other.model",
-        sub_model_id="other.model",
-    )
+    assert settings == Settings(profile="other-profile", region="eu-west-1")
 
 
 @pytest.mark.parametrize(
-    "override", [{"profile": "x"}, {"model_id": "x"}, {"AWS_PROFILE": "x"}, {"typo": "x"}]
+    "override",
+    [
+        {"profile": "x"},
+        {"AWS_PROFILE": "x"},
+        {"typo": "x"},
+        {"bedrock_model_id": "x"},
+        {"model_id": "x"},
+    ],
 )
-def test_an_override_not_named_after_the_env_key_is_rejected(monkeypatch, override):
-    """Overrides match the lowercased *env* key, not the Settings field. Accepting
-    load(model_id=...) silently would read as if it worked and return the env value."""
+def test_an_override_that_is_not_a_known_env_key_is_rejected(monkeypatch, override):
+    """Overrides match the lowercased *env* key. Accepting one silently would read as
+    if it worked; bedrock_model_id is listed because it used to be real."""
     fill(monkeypatch)
 
     with pytest.raises(ConfigError, match="unknown override"):
         load(**override)
 
 
-def test_the_sub_model_can_be_overridden_too(monkeypatch):
+def test_a_model_id_can_still_be_chosen_in_code(monkeypatch):
     fill(monkeypatch)
 
-    assert load(bedrock_sub_model_id="amazon.nova-micro-v1:0").sub_model_id == (
-        "amazon.nova-micro-v1:0"
-    )
+    settings = dataclasses.replace(load(), model_id="amazon.nova-micro-v1:0")
 
-
-@pytest.mark.parametrize("value", [None, "", "   "])
-def test_an_unset_or_blank_sub_model_falls_back_to_the_main_model(monkeypatch, value):
-    fill(monkeypatch, BEDROCK_SUB_MODEL_ID=value)
-
-    assert load().sub_model_id == VALUES["BEDROCK_MODEL_ID"]
-
-
-def test_the_sub_model_is_used_when_set(monkeypatch):
-    fill(monkeypatch, BEDROCK_SUB_MODEL_ID=" amazon.nova-micro-v1:0 ")
-
-    assert load().sub_model_id == "amazon.nova-micro-v1:0"
+    assert settings.model_id == "amazon.nova-micro-v1:0"
+    assert settings.profile == "example-profile"
 
 
 def test_settings_cannot_be_mutated_after_loading(monkeypatch):

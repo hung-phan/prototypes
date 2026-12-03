@@ -7,7 +7,7 @@ engine, which is the route most existing Bedrock code already uses.
 
 import dspy
 
-from dspy_bedrock.config import Settings, load
+from dspy_bedrock.config import OPENAI_MODEL_ID, Settings, load
 from dspy_bedrock.engine import AsyncBedrockConverseEngine, BedrockConverseEngine
 
 
@@ -125,7 +125,7 @@ def openai_bedrock_lm(
     )
 
     return dspy.LM(
-        model_id or settings.model_id,
+        model_id or OPENAI_MODEL_ID,
         engine=provider,
         async_engine=async_provider,
         temperature=temperature,
