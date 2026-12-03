@@ -291,10 +291,22 @@ tinted shadow — see The Black-Shadow Rule.
 state, severity, status or category gets a mark, a weight or a cell count — never a second
 hue.
 
+**The Three Fields Rule.** Orange appears as whole fields, not as scattered accents, and
+there are three of them: the rail, the fold's severity panel, and the bin. Measured, they
+hold 25% of the full page, 18% of the desktop first viewport and 19% of the mobile one.
+This is the named translation of the world's "orange holds a third of any screen": a
+literal third above the desktop fold would need a tinted window or a second hue, and both
+are forbidden here — the windows are the only light surfaces and there is one ink. The
+fields are the commitment; the percentage is what those fields happen to measure. A fourth
+field is a system change, not a styling choice.
+
 **The Two Grounds Rule.** Every text tint belongs to one ground. Orange-family tints
 (`label`, `muted`, `muted-warm`, `sheet-muted`) are for the black sheet; the
-`on-window-*` and `window-ink-*` tints are for cream. Never move a tint across grounds to
-save a token: `flag` on cream fails, which is why `on-window-accent` exists.
+`on-window-*` and `window-ink-*` tints are for cream; the `on-flag-*` tints and
+`flag-text` are for an orange field. Never move a tint across grounds to save a token:
+`flag` on cream fails, which is why `on-window-accent` exists, and `window` cream on
+orange is reserved for marks rather than for reading. (The name predates the third field;
+the rule is one ground per tint, and there are now three grounds.)
 
 **The Punch-Through Rule.** A refusal is the sheet showing through — `background: sheet`,
 text in `label`. Refusal is never red and never dimmed.
@@ -315,14 +327,14 @@ normal case only for prose that is meant to be read.
 
 ### Hierarchy
 - **Display** (700, `clamp(44px, 7vw, 88px)`, line-height 0.92, `-0.03em`, uppercase): the
-  severity mark, once per page. The only type above body size, and the only place negative
-  tracking appears.
+  severity mark, once per page, set in `flag-text` on the orange panel. The only type above
+  body size, and the only place negative tracking appears.
 - **Body** (400, 17px, 1.45, `0.01em`): all running prose — the streamed record
   (line-height 1.52, max 68ch), A2UI text (max 70ch), notes (34–66ch), the sheet dialog's
-  payload. Rises to 20px for the record and 23px for a lede under 900px, where the column
-  is narrower.
-- **Lede** (700, body size, uppercase, `0.02em`): the first body-variant A2UI text in a
-  card. It ranks by weight and caps at body size, not by points.
+  payload. The size does not change at any breakpoint.
+- **Body strong** (700, body size, sentence case, `0.005em`): the two places weight carries
+  rank — an A2UI lede, and the one record block still arriving (`.msg:has(.caret)`), set
+  against 400 for every settled block. Same size, same case, more weight.
 - **Label** (400, 11px, `0.2em`, uppercase): section ticks, slate keys, field labels,
   legend, leader lines, pin reasons, captions, the frame's time and kind. Tracking varies
   by role between `0.02em` and `0.22em` — tighter where it has to fit a 74px cell, widest
@@ -336,22 +348,34 @@ frame ticks and running prose cannot hold one literal size and stay readable, so
 discipline moved to rank-by-cell-count.
 
 **The Rank-By-Cell-Count Rule.** Importance is expressed in frame cells, weight and caps.
-A window spans `calc(var(--pitch) * 13)`; a lede goes bold and uppercase at body size. Do
-not add a type step to make something feel bigger — give it more cells.
+A window spans `calc(var(--pitch) * 15)`; a lede goes 700 at body size. Do not add a type
+step to make something feel bigger — give it more cells.
+
+**The Rank-By-Weight Rule.** Within one size, 700 against 400 is the whole hierarchy, and
+it is allowed to be live: the record block still arriving is 700, every settled block
+drops to 400, so the thesis of the page moves with the stream. This exists because The
+Three Sizes Rule forbids a fourth size for exactly the thing the page is about. Weight is
+the only property allowed to carry rank this way — never opacity, never a hue.
+
+**The Sentence-Case Rule.** Caps are for labels: ticks, slate keys, field labels, buttons,
+legends, leader lines, frame kinds, captions, the display mark. Everything inside a punched
+window that is meant to be *read* stays in sentence case, including a lede, which ranks by
+weight alone.
 
 ## Layout
 
 The layout's unit is `--pitch` (74px), the width of one frame on the rail. It is used
 twice: as the frame's own width, and as the module against which every content column is
-measured. The record column is `minmax(0, calc(var(--pitch) * 13))` and the A2UI surface
-caps at `calc(var(--pitch) * 15)`. Sizes are stated in cells, never in arbitrary pixels or
-percentages.
+measured. The record column and the A2UI surface both cap at `calc(var(--pitch) * 15)`.
+Sizes are stated in cells, never in arbitrary pixels or percentages.
 
 The page is a vertical stack of full-bleed bands, not a grid of cards: a header band
 (`auto 1fr minmax(320px, 42%)`, baseline-aligned to its bottom edge, closed by a hairline
-`flag-deep` rule), the rail block at a fixed `--rail-h` of 92px, the fold (record window +
-severity mark, `grid-template-columns: minmax(0, calc(pitch*13)) 1fr`, 34px gutter), the
-surface band, and the bin. Horizontal gutters are 28px throughout, 14–16px below 900px.
+`flag-deep` rule), the rail block at a fixed `--rail-h` of 132px with its spent runs hung
+under it, the fold (record window + severity panel, `grid-template-columns: minmax(0,
+calc(pitch*15)) 1fr`, 34px gutter, the panel `align-self: stretch` so the orange runs the
+fold's full height), the surface band, and the bin. Horizontal gutters are 28px
+throughout, 14–16px below 900px.
 Vertical rhythm comes from the tick-heading pattern — a label-size heading padded
 `26px 28px 9px` above whatever it names.
 
@@ -362,10 +386,11 @@ itself, top and bottom, so they run the strip's full scrolled length instead of 
 at the viewport edge.
 
 **Adaptation (max-width: 900px).** The breakpoint drops frame *count*, never frame size:
-`--pitch` is untouched and the rail keeps its height, so a narrow screen simply shows
-fewer cells. The fold collapses to one column, the A2UI leader-line gutter (15ch, a third
-of a 414px measure) collapses so tags run inline under their component, gutters shrink to
-14–16px, and the record and lede gain a few points because the column narrowed.
+`--pitch` is untouched and the rail keeps its 132px height, so a narrow screen simply
+shows fewer cells. The fold collapses to one column (the severity panel moving below the
+record rather than shrinking), the A2UI leader-line gutter (15ch, a third of a 414px
+measure) collapses so tags run inline under their component, and gutters shrink to
+14–16px. No type size and no mark changes at the breakpoint.
 
 **Reduced motion.** `prefers-reduced-motion: reduce` removes the frame thread-in, the pin
 swing, the caret blink and the button transition, and sets the rail to `scroll-behavior:
@@ -386,14 +411,19 @@ below it plus a wide soft drop, and no border. Shadows exist to say "this was cu
 that", which is why they are always black on black and never carry the ink.
 
 ### Shadow Vocabulary
-- **Cut edge** (`box-shadow: 0 2px 0 0 #00000066, 0 14px 30px -14px #000000aa`): the only
-  treatment a punched window gets. Replaces borders entirely.
-- **Inset hairline** (`box-shadow: inset 0 0 0 1px <tone>`): a card's or pin's own edge,
-  drawn inside so it reads as a crease rather than a frame.
-- **Hanging drop** (`box-shadow: 0 10px 22px -12px #000`): a pin, which hangs from a nail
-  and swings once on arrival.
-- **Sheet lift** (`box-shadow: 0 24px 60px -20px #000`): the frame dialog over its
-  `#000000c4` scrim.
+Every value below is composed from the named structural alphas; no shadow carries a
+literal hex.
+- **Cut edge** (`box-shadow: 0 2px 0 0 {colors.lift-near}, 0 14px 30px -14px
+  {colors.lift-far}`): the only treatment a punched window gets, and always the pair —
+  the hard 2px lip is the cut, the soft drop is the depth behind it. Replaces borders
+  entirely.
+- **Inset hairline** (`box-shadow: inset 0 0 0 1px {colors.inset-hair}`, or `flag-deep` on
+  a pin where the crease has to be visible on black): a card's or pin's own edge, drawn
+  inside so it reads as a crease rather than a frame.
+- **Hanging drop** (`box-shadow: 0 10px 22px -12px {colors.lift-pin}`): a pin, which hangs
+  from a nail and swings once on arrival.
+- **Sheet lift** (`box-shadow: 0 24px 60px -20px {colors.lift-far}`): the frame dialog over
+  its `{colors.scrim}` veil.
 
 ### Named Rules
 **The Cut-Edge Rule.** A light surface has no border; it has a cut. Use the cut-edge shadow
@@ -410,7 +440,7 @@ nail head on a pin (`border-radius: 50%`) and the 2px rounding on the sprocket h
 the strip's SVG.
 
 The recurring silhouettes are all cut-or-marked rather than drawn: the 74px frame cell with
-a `#00000055` hairline on its right edge; the punched window; the folded corner flag, built
+a `{colors.cut-edge}` hairline on its right edge; the punched window; the folded corner flag, built
 as a 15px transparent-left / cream-top border triangle; the tape band, a hard-stopped
 `linear-gradient` from 56% to 74% with no feathering; the grease cross, two 2px
 `border-top` rules rotated ±38°; the leader line, a 22px hairline with the label set 30px
@@ -424,7 +454,7 @@ in. Borders when they exist are `--hair` (1px) and read as scored lines.
   padding `9px 20px`. Used for the one real action per band.
 - **Hover / Focus:** ground lifts to hot flag over 0.18s on the world's ease
   (`cubic-bezier(0.16, 1, 0.3, 1)`); focus takes the global 2px flag ring at 3px offset.
-- **Disabled:** deep flag ground with `#2a1206` text and `cursor: progress` while a run is
+- **Disabled:** deep flag ground with `on-flag-disabled` text and `cursor: progress` while a run is
   in flight — the button says "working", it does not disappear.
 - **On-flag inversion:** inside the bin (an orange ground), the same button inverts to a
   sheet-black ground with orange text, hovering to sheet-lift. This is the only inversion
