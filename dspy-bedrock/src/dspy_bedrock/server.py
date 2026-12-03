@@ -15,7 +15,7 @@ need it from another machine, use an SSH local port-forward, not a wider bind.
 
 import ipaddress
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
@@ -43,11 +43,13 @@ from dspy_bedrock.a2ui_ui import A2uiTriage, surface_to_agui, triage_to_surface
 from dspy_bedrock.compose import (
     STREAMED_FIELDS,
     Composer,
+    blocks_to_surface,
     gallery_surface,
     stream_fragments,
 )
 from dspy_bedrock.graph import Draft, build_graph
 from dspy_bedrock.lm import compose_context
+from dspy_bedrock.showcase import Scored, run_flex, run_rlm
 from dspy_bedrock.streaming import dspy_stream_to_agui, stream_module
 
 DEFAULT_HOST = "127.0.0.1"
@@ -134,6 +136,8 @@ def build_app(
     module: dspy.Module | None = None,
     graph: Any | None = None,
     compose: dspy.Module | None = None,
+    rlm: Callable[[], Awaitable[Scored]] | None = None,
+    flex: Callable[[], Awaitable[Scored]] | None = None,
 ) -> FastAPI:
     """``module``, ``graph`` and ``compose`` are injectable so tests can drive the
     endpoints without Bedrock, and so one fake LM does not have to answer several
@@ -141,6 +145,8 @@ def build_app(
 
     An injected ``compose`` also keeps the ambient LM and adapter: only the one this
     function builds for itself gets ``compose_context``'s raised token budget.
+    ``rlm`` and ``flex`` are whole runners, because what their routes do is deliver one
+    finished surface - there is no stream to intercept half way.
     """
     app = FastAPI(title="dspy-bedrock AG-UI agent")
     program = module if module is not None else dspy.Predict(Draft)
@@ -324,6 +330,16 @@ def build_app(
 
         return StreamingResponse(events(), media_type=encoder.get_content_type())
 
+    @app.post("/rlm")
+    async def run_rlm_route(run_input: RunAgentInput, request: Request):
+        """dspy.RLM against one big prompt, on the same 1,200 records."""
+        return _scored_route(request, rlm or run_rlm, "rlm")
+
+    @app.post("/flex")
+    async def run_flex_route(run_input: RunAgentInput, request: Request):
+        """dspy.Flex against a hand-written Python rule, on the same footers."""
+        return _scored_route(request, flex or run_flex, "flex")
+
     @app.post("/graph")
     async def run_graph(run_input: RunAgentInput, request: Request):
         """The LangGraph demo: two async DSPy nodes in sequence, draft then critique.
@@ -396,6 +412,53 @@ def build_app(
     app.mount("/", StaticFiles(directory=WEB), name="web")
 
     return app
+
+
+def _scored_route(
+    request: Request,
+    runner: Callable[[], Awaitable[Scored]],
+    surface_id: str,
+) -> StreamingResponse:
+    """Run a scored demo and deliver its whole surface, plus the numbers behind it.
+
+    These two do not stream: RLM is a code-and-sub-LLM loop and Flex is sync, so there
+    is no token stream to place components from. The verdict goes out as a
+    STATE_SNAPSHOT so the claim on screen ("RLM reported the median exactly") is
+    checkable against the same values a test asserts on.
+    """
+    encoder = EventEncoder(accept=request.headers.get("accept", ""))
+
+    async def events() -> AsyncIterator[str]:
+        thread_id = str(uuid.uuid4())
+        run_id = str(uuid.uuid4())
+
+        yield encoder.encode(
+            RunStartedEvent(thread_id=thread_id, run_id=run_id, protocol_version="0.0.1")
+        )
+
+        try:
+            scored = await runner()
+            surface_event = surface_to_agui(
+                blocks_to_surface(
+                    SimpleNamespace(blocks=scored.blocks, severity="", source=""),
+                    surface_id=surface_id,
+                ),
+                predictor=surface_id,
+                provenance={},
+            )
+            Surface.from_event_value(surface_event.value)
+        except Exception as error:
+            yield encoder.encode(
+                RunErrorEvent(message=str(error), code=type(error).__name__)
+            )
+
+            return
+
+        yield encoder.encode(StateSnapshotEvent(snapshot=scored.verdict))
+        yield encoder.encode(surface_event)
+        yield encoder.encode(RunFinishedEvent(thread_id=thread_id, run_id=run_id))
+
+    return StreamingResponse(events(), media_type=encoder.get_content_type())
 
 
 def _is_loopback(host: str) -> bool:

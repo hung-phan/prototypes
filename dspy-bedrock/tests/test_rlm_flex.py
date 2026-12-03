@@ -88,22 +88,26 @@ def test_tickets_are_generated_at_the_requested_size():
 
 
 def test_the_slow_region_really_is_the_slowest_by_median():
-    truth = rlm_example.ground_truth(rlm_example.build_tickets())
-    medians = truth["medians_by_region"]
+    from dspy_bedrock.scenarios import SLOW_REGION
 
-    assert truth["slowest_region"] == rlm_example.SLOW_REGION
+    truth = rlm_example.ground_truth(rlm_example.build_tickets())
+    medians = truth.medians_by_region
+
+    assert truth.slowest_region == SLOW_REGION
     # the planted signal has to dominate, or the task has no checkable answer
-    assert medians[rlm_example.SLOW_REGION] > 2 * max(
-        value for region, value in medians.items() if region != rlm_example.SLOW_REGION
+    assert medians[SLOW_REGION] > 2 * max(
+        value for region, value in medians.items() if region != SLOW_REGION
     )
 
 
 def test_the_needle_is_a_p1_in_the_slow_region_with_the_planted_cause():
-    slowest = rlm_example.ground_truth(rlm_example.build_tickets())["slowest_ticket"]
+    from dspy_bedrock.scenarios import SLOW_CAUSE, SLOW_REGION
+
+    slowest = rlm_example.ground_truth(rlm_example.build_tickets()).slowest_ticket
 
     assert slowest.severity == "P1"
-    assert slowest.region == rlm_example.SLOW_REGION
-    assert slowest.summary == rlm_example.SLOW_CAUSE
+    assert slowest.region == SLOW_REGION
+    assert slowest.summary == SLOW_CAUSE
 
 
 def test_rendered_records_are_one_parseable_line_each():
