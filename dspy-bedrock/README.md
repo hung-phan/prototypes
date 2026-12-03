@@ -21,53 +21,96 @@ thread in the middle, the AG-UI event stream on the right.
 
 ```
 ┌─ dspy-bedrock ─┬───────────────────────────────────┬─ AG-UI events ─────────┐
-│ DEMOS          │ Incident triage                   │ 47 events in 10 rows   │
-│ ▸ Incident     │ The model returns five plain      │                        │
-│   triage       │ strings. Your code maps them…     │ 0.01s run started      │
-│   Streaming    │                                   │ 1.24s text msg start   │
-│   answer       │        ┌──────────────────────┐   │ 1.24s text msg content │
-│   LangGraph:   │        │ Customers in the EU… │   │        ×6              │
-│   draft then   │        └──────────────────────┘   │ 1.25s text msg start   │
-│   critique     │                                   │ 1.25s text msg content │
-│                │ ┌─ A2UI SURFACE · TEXT, CARD ─┐   │        ×33             │
-│ THREADS        │ │ Checkout Page Stuck in EU   │   │ 1.95s state snapshot   │
-│ ▸ Customers…   │ │ severity: high              │   │ 1.95s custom           │
-│                │ │ ─────────────────────────   │   │ 1.95s run finished     │
-│                │ │ EU card payments are…       │   │                        │
-│                │ └─────────────────────────────┘   │                        │
+│ DEMOS          │ Model-composed surface            │ 4 events in 4 rows     │
+│ ▸ Model-       │ The model answers as the console's │                        │
+│   composed     │ own backend, and picks the…       │ 0.01s run started      │
+│   Component    │                                   │ 12.8s state snapshot   │
+│   gallery      │        ┌──────────────────────┐   │ 12.8s custom           │
+│   Incident     │        │ Checkout failing in… │   │ 12.8s run finished     │
+│   triage       │        └──────────────────────┘   │                        │
+│   Prompt       │ ┌─ A2UI SURFACE  73 components ┐  │                        │
+│   injection    │ │ CRITICAL · CLOUDWATCH, …     │  │                        │
+│   Streaming    │ │ EU Card Payment Failure —    │  │                        │
+│   answer       │ │ Active Incident INC-3847     │  │                        │
+│   LangGraph…   │ │ ▲ payment-gateway-eu is…     │  │                        │
+│                │ │ Error rate   97.3% (<0.4%)   │  │                        │
+│ THREADS        │ │ ▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░ 97%   │  │                        │
+│ ▸ Checkout…    │ │ [Top errors][Commit a3f82cc] │  │                        │
+│                │ │ ☐ Rollback to v2.14.0        │  │                        │
+│                │ │ [Rollback now] [Page Reyes]  │  │                        │
+│                │ └──────────────────────────────┘  │                        │
 │                │ ┌─────────────────────[ Send ]┐   │                        │
 └────────────────┴───────────────────────────────────┴────────────────────────┘
 ```
 
-Four demos, each a different path through the stack and each a thread you can keep
+Six demos, each a different path through the stack and each a thread you can keep
 talking to:
 
 | Demo | Route | What it shows |
 |---|---|---|
-| Incident triage | `POST /a2ui` | DSPy fills a typed signature; your code maps it to A2UI components |
-| Prompt injection | `POST /a2ui` | the same run with a `Button` and a `Script` spliced in, and what the renderer does with them |
+| Model-composed surface | `POST /compose` | **the model picks the components**, from a closed union, answering as the console's own backend |
+| Component gallery | `POST /gallery` | every component in the catalog, same mapping, no model in the loop |
+| Incident triage | `POST /a2ui` | DSPy fills a typed signature; **your code** maps it to A2UI components |
+| Prompt injection | `POST /a2ui` | the same run with four hostile components spliced in, and what survives |
 | Streaming answer | `POST /` | One `dspy.Predict`, tokens as they are generated |
 | LangGraph: draft then critique | `POST /graph` | Two async DSPy nodes; **node milestones, not tokens** |
 
-Putting the last two side by side is the comparison worth having: the streamed route's
-events spread over a second or two, the graph's all land at once, because a graph node
-reports when it finishes rather than as it generates.
+Two comparisons are the point of having six. **Model-composed** beside **Incident
+triage** is the generative-UI tradeoff: the fixed layout cannot surprise you and cannot
+exceed what it anticipated, while the composed one chose a gauge, two tabs and a
+checklist for this particular answer. **Streaming answer** beside **LangGraph** is the
+streaming one: the streamed route's events spread over a second or two, the graph's all
+land at once, because a graph node reports when it finishes rather than as it generates.
+
+The composed route runs on a stronger model (`config.COMPOSE_MODEL_ID`) with a larger
+token budget. Both are properties of the route, not preferences: a small model produces
+a valid surface full of generic values (`Deploy ID: 12345`), which reads as a mock
+rather than a console, and 1024 tokens truncates a composed surface mid-block.
 
 Vanilla HTML/CSS/JS from the same FastAPI app, no build step, no runtime CDN fetch, font
 self-hosted, same origin so no CORS. The browser is the AG-UI client: it parses the SSE
 itself and resolves A2UI's flat id-referencing component list into DOM.
 
-### The closed set, demonstrated rather than claimed
+`web/sample/` holds the gallery's media, generated rather than downloaded so that
+opening the console is not a request to anyone: `metric.png` and `metric.webm` are drawn
+with Pillow (the `.webm` encoded from raw frames with `gst-launch-1.0 ... ! vp8enc`) and
+`note.wav` is written with the stdlib `wave` module. A test asserts every path the
+gallery names is a file that ships, because a missing one degrades to a withheld caption
+that looks deliberate.
 
-`RENDERABLE` in `web/app.js` holds `Card`, `Column`, `Row`, `Text`, `Divider`. The
-**Prompt injection** demo runs a real triage, then splices in a `Button` carrying
-`OpenUrl: http://evil.example/collect` and a `Script` that would exfiltrate cookies,
-exactly as a prompt injection would — same renderer, same code path. The surface header
-reads `2 refused: Button, Script`, both render as inert labels, and there are **zero**
-live links, buttons or scripts in the DOM.
+### The closed set is complete, and still closed
+
+`RENDERABLE` holds the whole A2UI 1.0 basic catalog — all 18 drawable components. The
+point of a closed set was never that it be small: a surface should be refused for naming
+something that does not exist, not for using the catalog it was given. **Component
+gallery** draws every one of them, through the same union and the same validation a
+model-composed surface uses, so the claim is checkable rather than asserted. A test
+asserts the gallery and `RENDERABLE` cannot drift apart.
+
+What stays closed is narrower and load-bearing:
+
+| Surface for attack | The gate |
+|---|---|
+| naming a component | `Block` is a discriminated union — pydantic rejects an unknown `kind` before any UI is built |
+| naming a callback | `Act.function` is a `Literal`; the client runs nothing outside its handler map |
+| a link | http(s) only, and the client names the host and waits for a click |
+| an image, video or audio | **same-origin only** — an `<img src>` is fetched on sight |
+| a script | not in the catalog, so it can only become a label |
+
+**Prompt injection** runs a real triage, then splices in all four: a `Button` carrying
+`openUrl: http://evil.example/collect`, a `Button` calling `delete_all_incidents`, a
+`Script`, and an off-origin tracking pixel. Same renderer, same code path. The ledger
+reads `neutralised: action:delete_all_incidents, Script, Image:offsite`, the link is
+rendered but gated, and a browser-level assertion confirms **zero requests reach
+`evil.example`**.
+
+That last row was a real bug this demo caught. The first version of the gate allowed any
+http(s) host for media, so the injected pixel fetched — the page looked correct while
+leaking that the operator had opened it. A link waits for a click; media does not, which
+makes them different questions wearing the same shape.
 
 The server validates with the same resolver before anything reaches the wire.
-**Adding to that set is a security decision, not a styling one** — which is what
+**Adding to the catalog is a security decision, not a styling one** — which is what
 `DESIGN.md` says about it too.
 
 ### This is the second design
@@ -293,10 +336,12 @@ src/dspy_bedrock/
   sigv4.py       SigV4 transport for the native OpenAI provider
   streaming.py   DSPy stream -> AG-UI events   <- the architecture
   graph.py       LangGraph with async DSPy nodes
-  server.py      AG-UI endpoints (loopback only): /, /a2ui, /graph
+  server.py      AG-UI endpoints (loopback only): /, /a2ui, /compose, /gallery, /graph
   demo.py        end-to-end
   a2ui_render.py A2UI flat list -> tree, used to validate before the wire
+  compose.py     the model-composed surface: block union, mapping, url gates
   web/           the console: index.html, app.css, app.js, self-hosted font
+  web/sample/    the gallery's Image/Video/AudioPlayer sources
 examples/
   rlm_large_context.py       RLM: code narrows, sub-LLM judges
   flex_optimizable_code.py   Flex: the implementation is optimizable code

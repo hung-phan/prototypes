@@ -103,13 +103,44 @@ Five sizes and no others; `tabular-nums` is global so the event timings align.
 - **`.caret`** — a 2px accent bar at the live edge of streaming text; the only
   animation on the page, and it stops under `prefers-reduced-motion`.
 
-## The rule that is not a style rule
+## The rules that are not style rules
 
-`RENDERABLE` in `web/app.js` is a closed set: `Card`, `Column`, `Row`, `Text`,
-`Divider`. A component the server names but the set does not hold becomes an
-`.a2ui-refused` label and nothing else — it can never become behaviour. **Adding to
-that set is a security decision, not a styling one.** The server validates with the
-same resolver before anything reaches the wire.
+`RENDERABLE` in `web/app.js` is the whole A2UI 1.0 basic catalog — 18 drawable
+components. A component the server names but the set does not hold becomes an
+`.a2ui-refused` label and nothing else. The set being *complete* is deliberate: a
+surface should be refused for naming something that does not exist, not for using the
+catalog it was given. **Adding to it is still a security decision, not a styling one.**
+The server validates with the same resolver before anything reaches the wire.
+
+Four gates carry the weight now that every component draws. They are in `app.js` and
+mirrored in `compose.py`, because either side could be the one that is wrong:
+
+| What arrives | What the client does |
+|---|---|
+| a component outside `RENDERABLE` | `.a2ui-refused` label, listed in the ledger |
+| an action outside `HANDLED` | the button draws, `.inert`, struck through, disabled |
+| an external link | draws normally; a click names the host and waits for confirmation |
+| media (`Image`, `Video`, `AudioPlayer`) | **same-origin only** — otherwise `.a2ui-withdrawn`, never fetched |
+
+The last one is the subtle one and it shipped wrong once: an `<img src>` is a request
+the moment it is drawn, so an external image is a tracking pixel even when the page
+looks right. A link waits for a click and media does not, which makes them different
+questions despite having the same shape.
+
+Two ledger lines sit under a surface, and they are not the same claim.
+`.surface-refused` (accent) is what was neutralised; `.surface-gated` (dim) is what
+rendered normally but will ask before acting. Collapsing them would either cry wolf
+about a legitimate link or stay quiet about a hostile one.
+
+### Hierarchy rides in an extension, not a new component
+
+A2UI's basic `Text` has only `caption` and `body`, which is not enough type hierarchy
+for a composed surface. The role travels in `@metadata.extensions.role` — A2UI's own
+extension point — from a closed vocabulary (`heading`, `callout`, `metric`, `source`).
+An extension can restyle a known component and can never introduce one, so this buys
+hierarchy without widening the attack surface. A role the client does not render must
+not be in that vocabulary: an unhonoured role is a lie about what the surface will look
+like.
 
 ## Do
 
@@ -118,6 +149,8 @@ same resolver before anything reaches the wire.
 - Check a new text tint against `--panel`, the darkest ground.
 - Carry new state in words, at an existing size.
 - Let the thread scroll; the composer and both rails stay put.
+- Keep inputs inert and say so. The gallery's blurb names it: the controls are live DOM
+  but local only, because this prototype does not implement A2UI's data binding.
 
 ## Don't
 

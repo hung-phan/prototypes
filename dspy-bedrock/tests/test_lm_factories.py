@@ -160,3 +160,19 @@ def test_configure_litellm_installs_the_litellm_route_globally(restored_dspy_set
     assert dspy.settings.lm is lm
     assert lm.model == f"bedrock/{MODEL}"
     assert dspy.settings.adapter.use_json_adapter_fallback is False
+
+
+def test_compose_lm_pins_the_stronger_model_and_a_bigger_token_budget():
+    """The composing route is the one place a small model is visibly worse, and 1024
+    tokens truncates a surface mid-block. Both are properties of the route, so they are
+    code rather than configuration."""
+    pytest.importorskip("litellm", reason="needs `uv sync --extra litellm`")
+
+    from dspy_bedrock.config import COMPOSE_MAX_TOKENS, COMPOSE_MODEL_ID
+    from dspy_bedrock.lm import compose_lm
+
+    lm = compose_lm(Settings(profile="p", region="us-east-1"))
+
+    assert lm.model == f"bedrock/{COMPOSE_MODEL_ID}"
+    assert lm.kwargs["max_tokens"] == COMPOSE_MAX_TOKENS
+    assert COMPOSE_MAX_TOKENS > 1024

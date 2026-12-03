@@ -16,6 +16,7 @@ need it from another machine, use an SSH local port-forward, not a wider bind.
 import ipaddress
 import uuid
 from collections.abc import AsyncIterator
+from contextlib import AbstractContextManager, nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -38,7 +39,9 @@ from fastapi.staticfiles import StaticFiles
 
 from dspy_bedrock.a2ui_render import Surface, SurfaceError
 from dspy_bedrock.a2ui_ui import A2uiTriage, surface_to_agui, triage_to_surface
+from dspy_bedrock.compose import Composer, blocks_to_surface, gallery_surface
 from dspy_bedrock.graph import Draft, build_graph
+from dspy_bedrock.lm import compose_lm
 from dspy_bedrock.streaming import dspy_stream_to_agui, stream_module
 
 DEFAULT_HOST = "127.0.0.1"
@@ -58,9 +61,18 @@ def _question_from(run_input: RunAgentInput) -> str:
     return "What should I ask you?"
 
 
-def build_app(module: dspy.Module | None = None, graph: Any | None = None) -> FastAPI:
-    """``module`` and ``graph`` are injectable so tests can drive the endpoints without
-    Bedrock, and so one fake LM does not have to answer two different signatures."""
+def build_app(
+    module: dspy.Module | None = None,
+    graph: Any | None = None,
+    compose: dspy.Module | None = None,
+) -> FastAPI:
+    """``module``, ``graph`` and ``compose`` are injectable so tests can drive the
+    endpoints without Bedrock, and so one fake LM does not have to answer several
+    different signatures.
+
+    An injected ``compose`` also keeps the ambient LM: only the one this function builds
+    for itself gets pinned to ``COMPOSE_MODEL_ID``.
+    """
     app = FastAPI(title="dspy-bedrock AG-UI agent")
     program = module if module is not None else dspy.Predict(Draft)
 
@@ -131,6 +143,104 @@ def build_app(module: dspy.Module | None = None, graph: Any | None = None) -> Fa
                         yield encoder.encode(surface_event)
 
                 yield encoder.encode(event)
+
+        return StreamingResponse(events(), media_type=encoder.get_content_type())
+
+    composer = compose if compose is not None else Composer()
+
+    def composing() -> AbstractContextManager[Any]:
+        return nullcontext() if compose is not None else dspy.context(lm=compose_lm())
+
+    @app.post("/compose")
+    async def run_compose(run_input: RunAgentInput, request: Request):
+        """The route where the *model* picks the components, not the layout code.
+
+        Runs on its own LM: composing a coherent set of backend readings and a varied
+        block structure in one pass is the one job in this prototype where a small model
+        is visibly worse, and its 1024-token default silently truncates the surface
+        mid-block.
+        """
+        encoder = EventEncoder(accept=request.headers.get("accept", ""))
+        asked = _question_from(run_input)
+
+        async def events() -> AsyncIterator[str]:
+            thread_id = run_input.thread_id or str(uuid.uuid4())
+            run_id = run_input.run_id or str(uuid.uuid4())
+
+            yield encoder.encode(
+                RunStartedEvent(
+                    thread_id=thread_id, run_id=run_id, protocol_version="0.0.1"
+                )
+            )
+
+            # everything that reads the prediction stays inside the try: its shape is
+            # the model's output, so a malformed one must end the run with RUN_ERROR
+            # rather than raise half way through and truncate the stream
+            try:
+                with composing():
+                    prediction = await composer.acall(request=asked)
+
+                surface_event = surface_to_agui(
+                    blocks_to_surface(prediction, surface_id="composed"),
+                    predictor="compose",
+                    provenance={},
+                )
+                Surface.from_event_value(surface_event.value)
+                snapshot = StateSnapshotEvent(
+                    snapshot={
+                        "severity": str(getattr(prediction, "severity", "")),
+                        "source": str(getattr(prediction, "source", "")),
+                        "blocks": [block.kind for block in (prediction.blocks or [])],
+                    }
+                )
+            except Exception as error:
+                yield encoder.encode(
+                    RunErrorEvent(message=str(error), code=type(error).__name__)
+                )
+
+                return
+
+            yield encoder.encode(snapshot)
+            yield encoder.encode(surface_event)
+            yield encoder.encode(RunFinishedEvent(thread_id=thread_id, run_id=run_id))
+
+        return StreamingResponse(events(), media_type=encoder.get_content_type())
+
+    @app.post("/gallery")
+    async def run_gallery(run_input: RunAgentInput, request: Request):
+        """Every component at once, with no model in the loop.
+
+        Same union, same mapping, same validation as a composed surface - so this shows
+        the real catalog rather than a drawing of it, and it answers "does the client
+        draw X" without spending a Bedrock call to find out.
+        """
+        encoder = EventEncoder(accept=request.headers.get("accept", ""))
+
+        async def events() -> AsyncIterator[str]:
+            thread_id = run_input.thread_id or str(uuid.uuid4())
+            run_id = run_input.run_id or str(uuid.uuid4())
+
+            yield encoder.encode(
+                RunStartedEvent(
+                    thread_id=thread_id, run_id=run_id, protocol_version="0.0.1"
+                )
+            )
+
+            surface_event = surface_to_agui(
+                gallery_surface(), predictor="gallery", provenance={}
+            )
+            surface = Surface.from_event_value(surface_event.value)
+
+            yield encoder.encode(
+                StateSnapshotEvent(
+                    snapshot={
+                        "components": len(surface_event.value["components"]),
+                        "unsupported": list(surface.unsupported),
+                    }
+                )
+            )
+            yield encoder.encode(surface_event)
+            yield encoder.encode(RunFinishedEvent(thread_id=thread_id, run_id=run_id))
 
         return StreamingResponse(events(), media_type=encoder.get_content_type())
 

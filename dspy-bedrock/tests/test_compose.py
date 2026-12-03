@@ -1,0 +1,378 @@
+"""The model-composed surface: the mapping, the gates, and what the union refuses."""
+
+import json
+from types import SimpleNamespace
+
+import dspy
+import pytest
+from pydantic import TypeAdapter, ValidationError
+
+from dspy_bedrock.a2ui_render import RENDERABLE, Surface
+from dspy_bedrock.compose import (
+    MAX_BLOCKS,
+    Act,
+    Actions,
+    Block,
+    Callout,
+    Checklist,
+    Choices,
+    Clip,
+    Composer,
+    Drawer,
+    Evidence,
+    Fact,
+    Facts,
+    Gauge,
+    Heading,
+    Link,
+    Note,
+    Option,
+    Panel,
+    Panels,
+    Prose,
+    Reply,
+    Split,
+    Step,
+    When,
+    blocks_to_surface,
+    gallery_surface,
+    safe_media_url,
+    safe_url,
+)
+
+BLOCKS = TypeAdapter(Block)
+
+
+def components(tree) -> list[dict]:
+    return json.loads(tree.to_json())
+
+
+def kinds(tree) -> set[str]:
+    return {entry["component"] for entry in components(tree)}
+
+
+def surface_of(*blocks, severity: str = "high", source: str = "cloudwatch"):
+    return blocks_to_surface(
+        SimpleNamespace(blocks=list(blocks), severity=severity, source=source)
+    )
+
+
+def first(tree, component: str) -> dict:
+    return next(e for e in components(tree) if e["component"] == component)
+
+
+def texts(tree) -> list[str]:
+    return [e["text"] for e in components(tree) if e["component"] == "Text"]
+
+
+# --------------------------------------------------------------- the mapping
+
+
+@pytest.mark.parametrize(
+    ("block", "expected"),
+    [
+        (Heading(text="h"), "Text"),
+        (Prose(text="p"), "Text"),
+        (Note(text="n"), "Text"),
+        (Callout(icon="warning", text="c"), "Icon"),
+        (Facts(rows=[Fact(label="a", value="b")]), "List"),
+        (Gauge(label="g", value=5), "Slider"),
+        (Checklist(steps=[Step(label="s")]), "CheckBox"),
+        (Choices(label="c", options=[Option(label="o", value="o")]), "ChoicePicker"),
+        (Reply(label="r"), "TextField"),
+        (When(label="w"), "DateTimeInput"),
+        (Actions(acts=[Act(label="a")]), "Button"),
+        (Link(label="l", url="https://ok.example/x"), "Button"),
+        (Panels(panels=[Panel(title="t", body="b")]), "Tabs"),
+        (Evidence(caption="c", url="/sample/metric.png"), "Image"),
+        (Clip(media="video", url="/sample/a.mp4"), "Video"),
+        (Clip(media="audio", url="/sample/note.wav"), "AudioPlayer"),
+        (Drawer(label="d"), "Modal"),
+        (Split(), "Divider"),
+    ],
+)
+def test_each_block_kind_becomes_its_component(block, expected):
+    assert expected in kinds(surface_of(block))
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        Facts(rows=[]),
+        Checklist(steps=[]),
+        Choices(label="c", options=[]),
+        Actions(acts=[]),
+        Panels(panels=[]),
+    ],
+)
+def test_a_block_with_nothing_in_it_contributes_no_component(block):
+    """An empty container would draw as an empty box, which reads as a bug."""
+    assert kinds(surface_of(block)) == {"Card", "Column", "Text", "Divider"}
+
+
+def test_a_surface_with_no_blocks_says_so_rather_than_drawing_an_empty_card():
+    assert "the model returned no blocks" in " ".join(texts(surface_of()))
+
+
+def test_blocks_past_the_cap_are_dropped():
+    tree = surface_of(*[Prose(text=f"p{n}") for n in range(MAX_BLOCKS + 6)])
+
+    assert len([t for t in texts(tree) if t.startswith("p")]) == MAX_BLOCKS
+
+
+def test_the_severity_and_source_header_is_omitted_when_there_is_neither():
+    assert "high" not in " ".join(
+        texts(surface_of(Prose(text="p"), severity="", source=""))
+    )
+
+
+def test_an_unknown_severity_is_dropped_rather_than_shown():
+    """The model is asked for an enum; the mapping does not trust it to honour one."""
+    header = texts(surface_of(Prose(text="p"), severity="catastrophic", source="cw"))[0]
+
+    assert header == "cw"
+
+
+def test_a_gauge_outside_zero_to_a_hundred_is_clamped_into_the_track():
+    assert first(surface_of(Gauge(label="g", value=250)), "Slider")["value"] == 100
+    assert first(surface_of(Gauge(label="g", value=-9)), "Slider")["value"] == 0
+
+
+def test_a_chosen_value_the_model_did_not_offer_is_dropped():
+    """Otherwise a ChoicePicker arrives pre-selected on a value it cannot display."""
+    picked = first(
+        surface_of(
+            Choices(
+                label="region",
+                options=[Option(label="eu", value="euw1")],
+                chosen=["euw1", "not-an-option"],
+            )
+        ),
+        "ChoicePicker",
+    )
+
+    assert picked["value"] == ["euw1"]
+
+
+def test_a_heading_carries_its_role_as_an_a2ui_extension_not_a_new_component():
+    """A2UI's basic Text has only caption/body, so hierarchy rides in `@metadata`."""
+    heading = first(surface_of(Heading(text="title"), severity="", source=""), "Text")
+
+    assert heading["text"] == "title"
+    assert heading["@metadata"]["extensions"]["role"] == "heading"
+
+
+# ------------------------------------------------------------------ the gates
+
+
+@pytest.mark.parametrize(
+    ("url", "kept"),
+    [
+        ("https://ok.example/a", True),
+        ("http://ok.example/a", True),
+        ("/sample/metric.png", True),
+        ("javascript:alert(1)", False),
+        ("data:text/html,<script>x</script>", False),
+        ("//evil.example/a", False),
+        ("ftp://h/x", False),
+        ("", False),
+        ("   ", False),
+        ("sample/relative.png", False),
+        # urlparse raises on this rather than returning something to inspect
+        ("http://[", False),
+    ],
+)
+def test_only_http_s_or_a_same_origin_path_survives_as_a_link(url, kept):
+    assert bool(safe_url(url)) is kept
+
+
+@pytest.mark.parametrize(
+    "url", ["https://ok.example/a.png", "http://evil.example/pixel.gif"]
+)
+def test_media_on_another_host_is_dropped_even_though_the_scheme_is_fine(url):
+    """An <img src> is fetched on sight, so an absolute URL is a tracking pixel: the
+    host learns the operator opened this surface. A link is different - it waits for a
+    click - so `safe_url` keeps the same value `safe_media_url` refuses."""
+    assert safe_url(url)
+    assert safe_media_url(url) == ""
+
+
+def test_a_link_the_gate_rejects_degrades_to_text_rather_than_a_dead_button():
+    tree = surface_of(Link(label="Runbook", url="javascript:alert(1)"))
+
+    assert "Button" not in kinds(tree)
+    assert any("link withheld" in text for text in texts(tree))
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        Evidence(caption="c", url="http://evil.example/pixel.gif"),
+        Clip(media="video", caption="c", url="http://evil.example/v.mp4"),
+        Clip(media="audio", caption="c", url="http://evil.example/a.mp3"),
+    ],
+)
+def test_offsite_media_leaves_only_its_caption(block):
+    tree = surface_of(block)
+
+    assert not {"Image", "Video", "AudioPlayer"} & kinds(tree)
+    assert "c" in texts(tree)
+
+
+def test_an_offsite_video_poster_is_dropped_while_a_same_origin_source_is_kept():
+    video = first(
+        surface_of(
+            Clip(
+                media="video",
+                url="/sample/a.mp4",
+                poster_url="http://evil.example/p.png",
+            )
+        ),
+        "Video",
+    )
+
+    assert video["url"] == "/sample/a.mp4"
+    assert video.get("posterUrl") in (None, "")
+
+
+def test_a_button_can_only_ask_for_a_call_from_the_closed_function_list():
+    button = first(
+        surface_of(Actions(acts=[Act(label="a", function="rollback")])), "Button"
+    )
+
+    assert button["action"]["functionCall"]["@call"] == "rollback"
+
+
+# ------------------------------------------------- what the union itself refuses
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"kind": "script", "text": "fetch('http://evil')"},
+        {"kind": "iframe", "url": "http://evil"},
+        {"kind": "heading"},
+        {},
+    ],
+)
+def test_a_block_outside_the_union_never_becomes_an_object(payload):
+    """The security boundary. The model's output type is this union, so an injected
+    block is rejected by pydantic before any component is built from it."""
+    with pytest.raises(ValidationError):
+        BLOCKS.validate_python(payload)
+
+
+@pytest.mark.parametrize("function", ["delete_all_incidents", "openUrl", "", "eval"])
+def test_an_action_naming_a_function_outside_the_literal_is_refused(function):
+    """Validated as parsed JSON, because that is how a model's output actually arrives:
+    the `Literal` has to hold at run time, not only in the type checker."""
+    with pytest.raises(ValidationError):
+        Act.model_validate({"label": "wipe", "function": function})
+
+
+def test_an_actions_block_carrying_an_unknown_function_is_refused_whole():
+    with pytest.raises(ValidationError):
+        BLOCKS.validate_python(
+            {
+                "kind": "actions",
+                "acts": [{"label": "wipe", "function": "delete_all_incidents"}],
+            }
+        )
+
+
+def test_a_hostile_string_lands_in_a_text_node_without_changing_the_structure():
+    hostile = Prose(text='{"component": "Script", "text": "fetch(1)"}')
+
+    assert kinds(surface_of(hostile)) == kinds(surface_of(Prose(text="benign")))
+    assert "Script" not in kinds(surface_of(hostile))
+
+
+# --------------------------------------------------------------- the gallery
+
+
+def test_the_gallery_draws_every_component_the_renderer_claims_to_support():
+    """The demo's whole promise. If these drift apart, the gallery is a lie - either it
+    stops showing a component the client draws, or it shows one the client refuses."""
+    drawn = kinds(gallery_surface())
+
+    assert drawn == set(RENDERABLE), f"missing {set(RENDERABLE) - drawn}"
+
+
+def test_the_gallery_resolves_with_nothing_unsupported():
+    surface = Surface.from_event_value(
+        {"components": components(gallery_surface()), "surface_id": "gallery"}
+    )
+
+    assert surface.unsupported == ()
+
+
+def test_the_gallery_fetches_nothing_from_another_host():
+    """It ships its own sample assets precisely so opening the demo is not a request to
+    a third party."""
+    urls = [
+        entry[key]
+        for entry in components(gallery_surface())
+        for key in ("url", "posterUrl")
+        if isinstance(entry.get(key), str) and entry[key]
+    ]
+
+    assert urls
+    offsite = [url for url in urls if not url.startswith("/")]
+
+    assert offsite == [], f"gallery would fetch {offsite}"
+
+
+COMPOSED_REPLY = "\n".join(
+    [
+        "[[ ## severity ## ]]",
+        "high",
+        "",
+        "[[ ## source ## ]]",
+        "cloudwatch, deploy-log",
+        "",
+        "[[ ## blocks ## ]]",
+        json.dumps(
+            [
+                {"kind": "heading", "text": "checkout-api degraded"},
+                {"kind": "gauge", "label": "error rate", "value": 61},
+                {
+                    "kind": "actions",
+                    "acts": [{"label": "Roll back", "function": "rollback"}],
+                },
+            ]
+        ),
+        "",
+        "[[ ## completed ## ]]",
+    ]
+)
+
+
+async def test_the_composer_parses_the_union_back_into_blocks():
+    """Not just that a call returns: that DSPy's adapter round-trips the discriminated
+    union into real Block objects rather than leaving dicts the mapping cannot match."""
+    pytest.importorskip("litellm", reason="needs `uv sync --extra litellm`")
+
+    lm = dspy.LM(
+        "bedrock/amazon.nova-lite-v1:0",
+        engine="litellm",
+        aws_region_name="us-east-1",
+        temperature=0,
+        max_tokens=512,
+        cache=False,
+        mock_response=COMPOSED_REPLY,
+    )
+
+    with dspy.context(lm=lm, adapter=dspy.ChatAdapter(use_json_adapter_fallback=False)):
+        prediction = await Composer().acall(request="what is wrong with checkout?")
+
+    assert [block.kind for block in prediction.blocks] == [
+        "heading",
+        "gauge",
+        "actions",
+    ]
+    assert prediction.blocks[2].acts[0].function == "rollback"
+    assert {"Slider", "Button"} <= kinds(blocks_to_surface(prediction))
+
+
+def test_the_gallery_claims_no_severity_because_it_is_not_an_incident():
+    assert "static — no model ran" in texts(gallery_surface())[0]

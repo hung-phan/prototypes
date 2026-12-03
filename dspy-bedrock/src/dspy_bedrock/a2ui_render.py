@@ -10,7 +10,13 @@ Resolution is deliberately closed: `RENDERABLE` lists the component types this c
 understands, and anything else becomes an `Unsupported` node instead of being guessed
 at or executed. That is the client half of A2UI's security model - the server promises
 never to send code, and the renderer refuses to invent behaviour for a component it was
-not built for.
+not built for. The set is the whole A2UI 1.0 basic catalog, so a surface is refused for
+naming something that does not exist, not for using the catalog it was given.
+
+Containers reference their children through four different shapes (`child`, `children`,
+Modal's `trigger`/`content`, and Tabs' `tabs[].child`). Following all four matters for
+more than completeness: a reference this module does not follow is a component that
+never gets reached, so it would be neither drawn nor reported as unsupported.
 """
 
 from __future__ import annotations
@@ -18,7 +24,28 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-RENDERABLE = frozenset({"Card", "Column", "Row", "Text", "Divider"})
+RENDERABLE = frozenset(
+    {
+        "Card",
+        "Column",
+        "Row",
+        "List",
+        "Tabs",
+        "Modal",
+        "Divider",
+        "Text",
+        "Icon",
+        "Image",
+        "Video",
+        "AudioPlayer",
+        "Button",
+        "CheckBox",
+        "ChoicePicker",
+        "DateTimeInput",
+        "Slider",
+        "TextField",
+    }
+)
 
 ROOT_ID = "root"
 
@@ -35,6 +62,9 @@ class Node:
     variant: str = "body"
     children: tuple[Node, ...] = ()
     supported: bool = True
+    label: str = ""
+    role: str = ""
+    call: str = ""
 
 
 def _index(components: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
@@ -55,14 +85,45 @@ def _index(components: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def _child_ids(entry: dict[str, Any]) -> list[str]:
-    """A container holds either `children` (a list) or `child` (one id)."""
+    """Every id this component points at, in draw order, whatever shape carries it."""
+    ids: list[str] = []
+
     if isinstance(children := entry.get("children"), list):
-        return [c for c in children if isinstance(c, str)]
+        ids += [c for c in children if isinstance(c, str)]
 
     if isinstance(child := entry.get("child"), str):
-        return [child]
+        ids.append(child)
 
-    return []
+    for key in ("trigger", "content"):
+        if isinstance(reference := entry.get(key), str):
+            ids.append(reference)
+
+    if isinstance(tabs := entry.get("tabs"), list):
+        ids += [
+            tab["child"]
+            for tab in tabs
+            if isinstance(tab, dict) and isinstance(tab.get("child"), str)
+        ]
+
+    return ids
+
+
+def _role_of(entry: dict[str, Any]) -> str:
+    """A2UI carries extensions under `@metadata`; only a known role is honoured."""
+    metadata = entry.get("@metadata")
+    extensions = metadata.get("extensions") if isinstance(metadata, dict) else None
+    role = extensions.get("role") if isinstance(extensions, dict) else None
+
+    return role if isinstance(role, str) else ""
+
+
+def _call_of(entry: dict[str, Any]) -> str:
+    """The function a Button asks for, if it asks for one we can name."""
+    action = entry.get("action")
+    call = action.get("functionCall") if isinstance(action, dict) else None
+    name = call.get("@call") if isinstance(call, dict) else None
+
+    return name if isinstance(name, str) else ""
 
 
 def resolve(components: list[dict[str, Any]], *, root_id: str = ROOT_ID) -> Node:
@@ -97,6 +158,9 @@ def resolve(components: list[dict[str, Any]], *, root_id: str = ROOT_ID) -> Node
                 build(child, seen | {identifier}) for child in _child_ids(entry)
             ),
             supported=kind != "Unsupported",
+            label=str(entry.get("label", entry.get("name", ""))),
+            role=_role_of(entry),
+            call=_call_of(entry),
         )
 
     return build(root_id, frozenset())
@@ -141,6 +205,10 @@ def to_lines(node: Node, depth: int = 0) -> list[str]:
         body = f"{pad}{node.text}" if node.variant == "body" else f"{pad}[{node.text}]"
     elif not node.supported:
         body = f"{pad}<unsupported {node.component}>"
+    elif node.call:
+        body = f"{pad}{node.component}({node.call}):"
+    elif node.label:
+        body = f"{pad}{node.component}[{node.label}]:"
     else:
         body = f"{pad}{node.component}:"
 
