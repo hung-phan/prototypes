@@ -18,13 +18,18 @@ import uuid
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import dspy
 from ag_ui.core import (
     RunAgentInput,
     RunErrorEvent,
     RunFinishedEvent,
+    RunStartedEvent,
     StateSnapshotEvent,
+    TextMessageContentEvent,
+    TextMessageEndEvent,
+    TextMessageStartEvent,
 )
 from ag_ui.encoder import EventEncoder
 from fastapi import FastAPI, Request
@@ -33,7 +38,7 @@ from fastapi.staticfiles import StaticFiles
 
 from dspy_bedrock.a2ui_render import Surface, SurfaceError
 from dspy_bedrock.a2ui_ui import A2uiTriage, surface_to_agui, triage_to_surface
-from dspy_bedrock.graph import Draft
+from dspy_bedrock.graph import Draft, build_graph
 from dspy_bedrock.streaming import dspy_stream_to_agui, stream_module
 
 DEFAULT_HOST = "127.0.0.1"
@@ -53,8 +58,9 @@ def _question_from(run_input: RunAgentInput) -> str:
     return "What should I ask you?"
 
 
-def build_app(module: dspy.Module | None = None) -> FastAPI:
-    """``module`` is injectable so tests can drive the endpoint without Bedrock."""
+def build_app(module: dspy.Module | None = None, graph: Any | None = None) -> FastAPI:
+    """``module`` and ``graph`` are injectable so tests can drive the endpoints without
+    Bedrock, and so one fake LM does not have to answer two different signatures."""
     app = FastAPI(title="dspy-bedrock AG-UI agent")
     program = module if module is not None else dspy.Predict(Draft)
 
@@ -125,6 +131,59 @@ def build_app(module: dspy.Module | None = None) -> FastAPI:
                         yield encoder.encode(surface_event)
 
                 yield encoder.encode(event)
+
+        return StreamingResponse(events(), media_type=encoder.get_content_type())
+
+    @app.post("/graph")
+    async def run_graph(run_input: RunAgentInput, request: Request):
+        """The LangGraph demo: two async DSPy nodes in sequence, draft then critique.
+
+        Its events come from the graph's own `custom` channel rather than from
+        streamify, so the browser sees node milestones instead of tokens - which is the
+        comparison worth having beside the token-streamed routes.
+        """
+        encoder = EventEncoder(accept=request.headers.get("accept", ""))
+        question = _question_from(run_input)
+
+        async def events() -> AsyncIterator[str]:
+            thread_id = run_input.thread_id or str(uuid.uuid4())
+            run_id = run_input.run_id or str(uuid.uuid4())
+
+            yield encoder.encode(
+                RunStartedEvent(
+                    thread_id=thread_id, run_id=run_id, protocol_version="0.0.1"
+                )
+            )
+
+            try:
+                compiled = graph if graph is not None else build_graph()
+                result = await compiled.ainvoke({"question": question})
+            except Exception as error:
+                yield encoder.encode(
+                    RunErrorEvent(message=str(error), code=type(error).__name__)
+                )
+
+                return
+
+            for field in ("answer", "verdict"):
+                message_id = str(uuid.uuid4())
+
+                yield encoder.encode(
+                    TextMessageStartEvent(
+                        message_id=message_id,
+                        role="assistant",
+                        metadata={"predict_name": "graph", "field": field},
+                    )
+                )
+                yield encoder.encode(
+                    TextMessageContentEvent(
+                        message_id=message_id, delta=str(result.get(field, ""))
+                    )
+                )
+                yield encoder.encode(TextMessageEndEvent(message_id=message_id))
+
+            yield encoder.encode(StateSnapshotEvent(snapshot=dict(result)))
+            yield encoder.encode(RunFinishedEvent(thread_id=thread_id, run_id=run_id))
 
         return StreamingResponse(events(), media_type=encoder.get_content_type())
 
