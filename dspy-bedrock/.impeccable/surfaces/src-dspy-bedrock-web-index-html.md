@@ -16,9 +16,12 @@ the strip. The stream is the structure, not a panel inside it.
 OWN-WORLD: one ink. Flag orange (coarse film grain) on true black; orange holds a
 third of any screen, as the rail's field and the bin's ground. Running copy and the
 A2UI surface sit ONLY in punched white windows, which are the page's only light
-surfaces. One condensed grotesk (Archivo Narrow, self-hosted) at one size throughout,
-caps for labels, sentence case inside windows; rank is cell count, never point size, so
-a window may span twelve frame cells while edge ticks stay hairline. Sprocket
+surfaces. One condensed grotesk (Archivo Narrow, self-hosted). TRANSLATION of the
+world's "one size throughout", named rather than drifted into: three sizes only, a
+label size, a body size, and the single display mark for severity. A page carrying both
+10px frame ticks and running prose cannot hold one literal size and stay readable, so
+the discipline is kept as rank-by-cell-count: the lede ranks by weight and caps, not by
+points, and a window may span twelve frame cells while edge ticks stay hairline. Sprocket
 perforations run the rail's full width top and bottom. Recognisable with all content
 removed: a black sheet crossed by one orange perforated band at a fixed height, white
 windows punched through it, pins hanging below.

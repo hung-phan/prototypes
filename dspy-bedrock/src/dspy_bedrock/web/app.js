@@ -184,13 +184,21 @@ function resolve(components, rootId) {
   return build(rootId, new Set());
 }
 
+let provenance = {};
+
 function tag(node, extra) {
   const line = document.createElement("span");
 
   line.className = "tag";
   line.innerHTML = "<b></b>";
   line.firstChild.textContent = node.component;
-  line.appendChild(document.createTextNode(` ${node.id}${extra ? " · " + extra : ""}`));
+  const source = provenance[node.id];
+
+  line.appendChild(
+    document.createTextNode(
+      ` ${node.id}${extra ? " · " + extra : ""}${source ? " · " + source : ""}`
+    )
+  );
 
   return line;
 }
@@ -261,6 +269,8 @@ function paint(value) {
   refused.length = 0;
   drawnLede = false;
 
+  provenance = (value && value.provenance) || {};
+
   const components = value && value.components;
 
   if (!Array.isArray(components)) {
@@ -311,7 +321,29 @@ function stopClock() {
   ticker = null;
 }
 
+function hangSpent() {
+  if (!frames) return;
+
+  const row = document.createElement("li");
+  const cells = document.createElement("span");
+
+  cells.className = "cells";
+
+  for (const frame of strip.querySelectorAll(".frame")) {
+    const cell = document.createElement("i");
+
+    cell.className = "cell" + (frame.classList.contains("struck") ? " struck" : "");
+    cells.appendChild(cell);
+  }
+
+  row.textContent = `run ${String(runNo).padStart(3, "0")} · ${frames} frames · `
+    + `${at((performance.now() - started) / 1000)}s`;
+  row.appendChild(cells);
+  el("spent").prepend(row);
+}
+
 async function thread(note) {
+  hangSpent();
   runNo += 1;
   frames = 0;
   started = performance.now();
@@ -398,11 +430,13 @@ function consume(event) {
   addFrame(type, event);
 
   if (type === "TEXT_MESSAGE_START") {
-    const field = (event.metadata && event.metadata.field) || "field";
+    const meta = event.metadata || {};
+    const field = meta.field || "field";
+    const label = meta.predict_name ? `${meta.predict_name}.${field}` : field;
 
     messages.set(event.messageId, null);
     messages.delete(event.messageId);
-    pendingField.set(event.messageId, field);
+    pendingField.set(event.messageId, label);
   } else if (type === "TEXT_MESSAGE_CONTENT") {
     token(event.messageId, pendingField.get(event.messageId), event.delta || "");
   } else if (type === "CUSTOM" && event.name === "a2ui.surface") {

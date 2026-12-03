@@ -85,7 +85,18 @@ def triage_to_surface(prediction: Any, *, surface_id: str = "triage") -> ui.Comp
     )
 
 
-def surface_to_agui(tree: ui.ComponentTree) -> CustomEvent:
+# which signature field each component in the fixed layout was built from, so the
+# client can show provenance instead of asserting it
+PROVENANCE = {
+    "root__text_1": "headline",
+    "root__text_2": "severity",
+    "root__text_3": "impact",
+    "root__text_4": "summary",
+    "root__text_5": "first_action",
+}
+
+
+def surface_to_agui(tree: ui.ComponentTree, *, predictor: str = "triage") -> CustomEvent:
     """Wrap an A2UI surface as the AG-UI event that carries it.
 
     CUSTOM is the right family: AG-UI's own docs put generative-UI specs such as A2UI
@@ -97,6 +108,9 @@ def surface_to_agui(tree: ui.ComponentTree) -> CustomEvent:
             "spec": "a2ui/v1.0",
             "surface_id": tree.surface_id,
             "components": json.loads(tree.to_json()),
+            "provenance": {
+                node: f"{predictor}.{field}" for node, field in PROVENANCE.items()
+            },
         },
     )
 
