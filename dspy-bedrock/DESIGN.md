@@ -2,20 +2,20 @@
 name: dspy-bedrock console
 description: A quiet three-pane console — demos on the left, a conversation thread in the middle, the AG-UI wire on the right. Familiar on purpose, so the architecture is the only thing to learn.
 colors:
-  bg: "#16161a"
-  rail: "#101013"
-  panel: "#1d1d22"
-  line: "#2c2c33"
-  line-soft: "#24242a"
-  text: "#ecebe8"
-  text-dim: "#a6a4a0"
-  text-faint: "#92908b"
-  accent: "#d9643a"
-  accent-dim: "#8e4024"
-  user: "#26262d"
-  accent-hover: "#e8764c"
-  on-accent: "#1a0d07"
-  scroll-hover: "#3a3a43"
+  bg: "#ffffff"
+  rail: "#f8f7f5"
+  panel: "#f1efec"
+  line: "#ddd8d1"
+  line-soft: "#efedea"
+  text: "#1b1a18"
+  text-dim: "#5a5651"
+  text-faint: "#6a655d"
+  accent: "#b84a19"
+  accent-dim: "#f0c9b6"
+  user: "#eeebe7"
+  accent-hover: "#9c3d12"
+  on-accent: "#ffffff"
+  scroll-hover: "#c6c0b7"
 typography:
   family: Archivo
   mono: ui-monospace, SFMono-Regular, Menlo, monospace
@@ -66,16 +66,28 @@ everything stacks in one column. Nothing is hidden at any width.
 
 ## Colour
 
-Near-neutral greys with a single warm accent. Four grounds, darkest to lightest:
-`--rail`, `--bg`, `--panel`, `--user`. One accent, `--accent`, used for the send
-button, focus rings, the caret, and refusals — nothing else. `--accent-dim` is for
-selection and the composer's focused border, `--accent-hover` for the button's hover,
-and `--on-accent` is the only ink that goes on top of the accent.
+**Light, and chosen from the use scene rather than the category.** This console is read
+at a desk in daylight, beside an editor and a terminal that are already dark; it is the
+one window whose job is to be read rather than typed into. It was dark first and that
+was wrong — it competed with everything around it.
+
+Near-neutral greys with a single warm accent. The greys carry a little red, kept from
+the dark world, so white does not read as clinical beside the orange. Four grounds,
+lightest to darkest: `--bg` (pure white, the thread), `--rail`, `--line-soft`,
+`--panel`. One accent, `--accent`, used for the send button, focus rings, the caret,
+primary buttons and refusals — nothing else. `--accent-dim` is a pale tint for
+selection, a warning callout's border and a checked chip; `--accent-hover` darkens on
+hover, and `--on-accent` is the only ink that goes on top of the accent.
+
+The accent had to darken for light: `#d9643a` measures 3.4:1 on white, so it could not
+carry text. `#b84a19` clears AA, which is why the orange here is deeper than the dark
+world's.
 
 **Every text tint clears WCAG AA against the darkest ground it sits on**, which is
-`--panel` and not `--bg`. That is why `--text-faint` is `#92908b` rather than something
-dimmer: at `#7d7b77` it measured 3.97:1 on `--panel`. Check against `--panel` when
-adding a tint.
+`--panel` and not `--bg`. That is why `--text-faint` is `#6a655d` rather than something
+lighter: at `#767169` it measured 4.22:1 on `--panel`. Check against `--panel` when
+adding a tint, and measure the rendered page rather than the token — the failure that
+survived longest here was a browser-default `::placeholder` grey that no token owned.
 
 There is no semantic colour system. State is carried by words — `run started`,
 `refused` — because the surface has only one accent and colour-coding would need more.
@@ -131,6 +143,19 @@ Two ledger lines sit under a surface, and they are not the same claim.
 `.surface-refused` (accent) is what was neutralised; `.surface-gated` (dim) is what
 rendered normally but will ask before acting. Collapsing them would either cry wolf
 about a legitimate link or stay quiet about a hostile one.
+
+### Icons are drawn, and media ships on the page's own ground
+
+The A2UI `Icon` component maps to authored SVG at one grid and one stroke
+(`ICON_PATHS` in `app.js`), not to a unicode glyph. A glyph inherits the font's weight,
+optical size and vertical metrics — none of which are ours — so it reads as a character
+that wandered in. Only the names `compose.Callout` can ask for are drawn; anything else
+falls back to a dot rather than guessing.
+
+`web/sample/` is drawn on `--bg` with `--accent` for the trace, so an attached graph or
+clip belongs to the page instead of punching a dark rectangle through it. These assets
+are generated (see README), so re-theming them means re-running that, not editing a
+binary.
 
 ### Hierarchy rides in an extension, not a new component
 

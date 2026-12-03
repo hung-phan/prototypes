@@ -87,12 +87,45 @@ Vanilla HTML/CSS/JS from the same FastAPI app, no build step, no runtime CDN fet
 self-hosted, same origin so no CORS. The browser is the AG-UI client: it parses the SSE
 itself and resolves A2UI's flat id-referencing component list into DOM.
 
+### Threads remember, and the client is the memory
+
+Every demo is a thread you can keep talking to, and a follow-up is answered as one:
+
+> **Q1** Why is a connection pool better than one connection per request?
+> **A1** … 2. Performance: connections are already established, so the time to execute a query is reduced …
+> **Q2** What about my second point — does it hold for serverless?
+> **A2** The second point about **performance improvement** through connection pooling still holds for serverless architectures, but with some nuances …
+
+There is **no server-side session store**. AG-UI already carries the whole message list
+on every run, so the client is the transcript: it sends the thread, and
+`server._history_from` folds it into a `dspy.History` the signature reads. The last user
+message is excluded, because it arrives as the question field and a history containing
+it too would ask the model the same thing twice.
+
+The assistant's half of each turn is taken from the run's `STATE_SNAPSHOT`, not scraped
+from the DOM, so what goes back is exactly the value the server will read. Which field
+that is depends on the route (`answer`, `summary`, `recap`) — which is why
+`ComposeSurface` has a `recap` output at all: a composed surface's reply is a component
+tree, and a later turn needs one line it can stay consistent with.
+
+`Critique` deliberately gets **no** history. It judges the answer in front of it; a
+critic that can see the whole thread starts grading the conversation.
+
 `web/sample/` holds the gallery's media, generated rather than downloaded so that
 opening the console is not a request to anyone: `metric.png` and `metric.webm` are drawn
-with Pillow (the `.webm` encoded from raw frames with `gst-launch-1.0 ... ! vp8enc`) and
-`note.wav` is written with the stdlib `wave` module. A test asserts every path the
-gallery names is a file that ships, because a missing one degrades to a withheld caption
-that looks deliberate.
+with Pillow on the page's own light ground (the `.webm` encoded from raw frames with
+`gst-launch-1.0 ... ! vp8enc`) and `note.wav` is written with the stdlib `wave` module.
+A test asserts every path the gallery names is a file that ships, because a missing one
+degrades to a withheld caption that looks deliberate. Re-theming them means re-running
+that generation, not editing a binary.
+
+The theme is light, and picked from the use scene rather than the category: this console
+is read at a desk in daylight, beside an editor and a terminal that are already dark. It
+was dark first and that was wrong — it competed with everything around it. The accent
+had to deepen to survive the change (`#d9643a` measures 3.4:1 on white and cannot carry
+text; `#b84a19` clears AA). Contrast is measured on the rendered page rather than from
+the tokens, which is how the last failure turned up: a browser-default `::placeholder`
+grey that no token owned.
 
 ### The closed set is complete, and still closed
 

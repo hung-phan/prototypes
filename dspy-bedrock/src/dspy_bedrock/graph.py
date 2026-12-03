@@ -17,18 +17,33 @@ from typing_extensions import TypedDict
 
 
 class Draft(dspy.Signature):
-    """Answer the question, then critique your own answer."""
+    """Answer the question in the context of the conversation so far."""
 
+    history: dspy.History = dspy.InputField(
+        desc="earlier turns in this thread; resolve pronouns and follow-ups against it"
+    )
     question: str = dspy.InputField()
-    answer: str = dspy.OutputField(desc="a direct answer, two sentences at most")
+    answer: str = dspy.OutputField(
+        desc="a complete answer, as long as the question needs. If the question is a "
+        "follow-up, answer it as one - do not restate the earlier answer. Write plain "
+        "prose with blank lines between paragraphs; there is no markdown renderer, so "
+        "asterisks and backticks arrive as literal punctuation."
+    )
 
 
 class Critique(dspy.Signature):
-    """Judge an answer and say what is missing."""
+    """Judge an answer and say what is missing.
+
+    No history input on purpose: this judges the answer in front of it, and a critic
+    that can see the whole thread starts grading the conversation instead.
+    """
 
     question: str = dspy.InputField()
     answer: str = dspy.InputField()
-    verdict: str = dspy.OutputField(desc="one sentence: is the answer adequate, and why")
+    verdict: str = dspy.OutputField(
+        desc="two or three sentences: is the answer adequate, what is missing, and what "
+        "would make it right"
+    )
 
 
 class DraftModule(dspy.Module):
@@ -36,8 +51,12 @@ class DraftModule(dspy.Module):
         super().__init__()
         self.predict = dspy.Predict(Draft)
 
-    async def aforward(self, question: str) -> dspy.Prediction:
-        return await self.predict.acall(question=question)
+    async def aforward(
+        self, question: str, history: dspy.History | None = None
+    ) -> dspy.Prediction:
+        return await self.predict.acall(
+            question=question, history=history or dspy.History(messages=[])
+        )
 
 
 class CritiqueModule(dspy.Module):
@@ -55,6 +74,7 @@ def _last_write(current: Any, incoming: Any) -> Any:
 
 class ReviewState(TypedDict):
     question: str
+    history: dspy.History
     answer: Annotated[str, _last_write]
     verdict: Annotated[str, _last_write]
 
@@ -71,7 +91,10 @@ def build_graph(
     critique = critique if critique is not None else CritiqueModule()
 
     async def draft_node(state: ReviewState) -> dict[str, Any]:
-        prediction = await draft.acall(question=state["question"])
+        prediction = await draft.acall(
+            question=state["question"],
+            history=state.get("history") or dspy.History(messages=[]),
+        )
 
         return {"answer": prediction.answer}
 

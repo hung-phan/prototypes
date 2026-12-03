@@ -6,6 +6,7 @@ lives in web/app.js and is exercised by driving a real browser, not from here.
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import dspy
 import httpx
@@ -231,7 +232,7 @@ async def test_the_langgraph_route_answers_then_critiques():
     from dspy_bedrock.graph import build_graph
 
     class Drafted(dspy.Module):
-        async def aforward(self, question: str) -> dspy.Prediction:
+        async def aforward(self, question: str, **kwargs) -> dspy.Prediction:
             return dspy.Prediction(answer=f"pool because: {question}")
 
     class Judged(dspy.Module):
@@ -284,7 +285,7 @@ class StubComposer(dspy.Module):
         self._prediction = prediction
         self._error = error
 
-    async def acall(self, request: str):  # type: ignore[override]
+    async def acall(self, request: str, **kwargs):  # type: ignore[override]
         if self._error is not None:
             raise self._error
 
@@ -295,6 +296,7 @@ def composed_prediction():
     return dspy.Prediction(
         severity="critical",
         source="cloudwatch, deploy-log",
+        recap="payment-gateway-eu 97% error rate; asked for a rollback",
         blocks=[
             Heading(text="EU card payments failing"),
             Gauge(label="error rate", value=97),
@@ -409,3 +411,221 @@ def test_every_media_url_the_gallery_names_is_a_file_that_exists():
     missing = [ref for ref in referenced if not (WEB / ref.lstrip("/")).is_file()]
 
     assert missing == [], f"gallery references files that are not shipped: {missing}"
+
+
+# ------------------------------------------------------- multi-turn memory
+
+
+def thread_body(*messages: tuple[str, str]) -> dict:
+    """A run whose message list is a whole conversation, as AG-UI sends it."""
+    return {
+        "threadId": "t1",
+        "runId": "r2",
+        "messages": [
+            {"id": f"m{i}", "role": role, "content": content}
+            for i, (role, content) in enumerate(messages)
+        ],
+        "state": {},
+        "tools": [],
+        "context": [],
+        "forwardedProps": {},
+    }
+
+
+def test_history_pairs_earlier_turns_and_excludes_the_current_question():
+    """The last user message is the question field, so a history containing it too
+    would ask the model the same thing twice."""
+    from ag_ui.core import RunAgentInput
+
+    from dspy_bedrock.server import _history_from, _question_from
+
+    run_input = RunAgentInput.model_validate(
+        thread_body(
+            ("user", "why is a pool better?"),
+            ("assistant", "it amortises connection setup"),
+            ("user", "and for serverless?"),
+        )
+    )
+    history = _history_from(run_input, asks="question", answers="answer")
+
+    assert history.messages == [
+        {"question": "why is a pool better?", "answer": "it amortises connection setup"}
+    ]
+    assert _question_from(run_input) == "and for serverless?"
+
+
+def test_a_first_turn_has_an_empty_history_rather_than_a_missing_one():
+    """dspy.History is a required input, so turn one needs an empty one, not None."""
+    from ag_ui.core import RunAgentInput
+
+    from dspy_bedrock.server import _history_from
+
+    run_input = RunAgentInput.model_validate(thread_body(("user", "first question")))
+
+    assert _history_from(run_input, asks="question", answers="answer").messages == []
+
+
+def test_an_unanswered_user_message_does_not_become_a_turn():
+    """A run that errored leaves a user message with no assistant reply; pairing it with
+    the next reply would attribute an answer to the wrong question."""
+    from ag_ui.core import RunAgentInput
+
+    from dspy_bedrock.server import _history_from
+
+    run_input = RunAgentInput.model_validate(
+        thread_body(
+            ("user", "dropped question"),
+            ("user", "real question"),
+            ("assistant", "real answer"),
+            ("user", "now"),
+        )
+    )
+    history = _history_from(run_input, asks="question", answers="answer")
+
+    assert history.messages == [{"question": "real question", "answer": "real answer"}]
+
+
+def test_multimodal_content_contributes_its_text_to_history():
+    """AG-UI content may be a list of parts rather than a string."""
+    from ag_ui.core import RunAgentInput
+
+    from dspy_bedrock.server import _history_from
+
+    body = thread_body(("user", "x"), ("assistant", "y"), ("user", "now"))
+    body["messages"][0]["content"] = [
+        {"type": "text", "text": "look at"},
+        {"type": "image", "source": {"type": "url", "value": "/sample/metric.png"}},
+        {"type": "text", "text": "this graph"},
+    ]
+    history = _history_from(
+        RunAgentInput.model_validate(body), asks="question", answers="answer"
+    )
+
+    assert history.messages == [{"question": "look at this graph", "answer": "y"}]
+
+
+async def test_the_streaming_route_sees_the_earlier_turn():
+    """The reported defect: a follow-up was answered as if the thread were empty."""
+    seen: list[dspy.History] = []
+
+    class Remembering(dspy.Module):
+        async def aforward(
+            self, question: str, history: dspy.History | None = None
+        ) -> dspy.Prediction:
+            seen.append(history or dspy.History(messages=[]))
+
+            return dspy.Prediction(answer="noted")
+
+    transport = httpx.ASGITransport(build_app(module=Remembering()))
+
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", timeout=30
+    ) as client:
+        with dspy.context(
+            lm=fake_lm(), adapter=dspy.ChatAdapter(use_json_adapter_fallback=False)
+        ):
+            await client.post(
+                "/",
+                json=thread_body(
+                    ("user", "why a pool?"),
+                    ("assistant", "setup cost"),
+                    ("user", "and serverless?"),
+                ),
+                headers={"accept": "text/event-stream"},
+            )
+
+    assert seen, "the route never called the module"
+    assert seen[0].messages == [{"question": "why a pool?", "answer": "setup cost"}]
+
+
+async def test_the_graph_route_threads_history_into_its_draft_node():
+    from dspy_bedrock.graph import build_graph
+
+    seen: list[dspy.History] = []
+
+    class Drafted(dspy.Module):
+        async def aforward(
+            self, question: str, history: dspy.History | None = None
+        ) -> dspy.Prediction:
+            seen.append(history or dspy.History(messages=[]))
+
+            return dspy.Prediction(answer="pooled")
+
+    class Judged(dspy.Module):
+        async def aforward(self, question: str, answer: str) -> dspy.Prediction:
+            return dspy.Prediction(verdict="fine")
+
+    app = build_app(graph=build_graph(draft=Drafted(), critique=Judged()))
+    transport = httpx.ASGITransport(app)
+
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://testserver", timeout=30
+    ) as client:
+        await client.post(
+            "/graph",
+            json=thread_body(
+                ("user", "why a pool?"),
+                ("assistant", "setup cost"),
+                ("user", "and serverless?"),
+            ),
+            headers={"accept": "text/event-stream"},
+        )
+
+    assert seen[0].messages == [{"question": "why a pool?", "answer": "setup cost"}]
+
+
+@pytest.mark.parametrize(
+    ("message", "expected"),
+    [
+        (SimpleNamespace(content="  spaced  "), "spaced"),
+        (SimpleNamespace(content=[{"type": "text", "text": "a"}]), "a"),
+        # neither a string nor a list: a part shape we were not built for
+        (SimpleNamespace(content=None), ""),
+        (SimpleNamespace(content=42), ""),
+        (SimpleNamespace(), ""),
+        # a list whose parts carry no text at all
+        (SimpleNamespace(content=[{"type": "image"}, SimpleNamespace(text=None)]), ""),
+    ],
+)
+def test_text_of_keeps_text_and_ignores_everything_else(message, expected):
+    from dspy_bedrock.server import _text_of
+
+    assert _text_of(message) == expected
+
+
+def test_an_assistant_message_with_no_question_before_it_is_not_a_turn():
+    """Otherwise the first reply would be paired with whatever question came next."""
+    from ag_ui.core import RunAgentInput
+
+    from dspy_bedrock.server import _history_from
+
+    run_input = RunAgentInput.model_validate(
+        thread_body(
+            ("assistant", "unprompted greeting"),
+            ("user", "real question"),
+            ("assistant", "real answer"),
+            ("user", "now"),
+        )
+    )
+    history = _history_from(run_input, asks="question", answers="answer")
+
+    assert history.messages == [{"question": "real question", "answer": "real answer"}]
+
+
+def test_a_blank_message_is_skipped_rather_than_becoming_an_empty_turn():
+    from ag_ui.core import RunAgentInput
+
+    from dspy_bedrock.server import _history_from
+
+    run_input = RunAgentInput.model_validate(
+        thread_body(
+            ("user", "   "),
+            ("assistant", "answer with no question"),
+            ("user", "q"),
+            ("assistant", "a"),
+            ("user", "now"),
+        )
+    )
+    history = _history_from(run_input, asks="question", answers="answer")
+
+    assert history.messages == [{"question": "q", "answer": "a"}]

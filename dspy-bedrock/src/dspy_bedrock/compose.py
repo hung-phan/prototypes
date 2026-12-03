@@ -255,12 +255,21 @@ class ComposeSurface(dspy.Signature):
     fact table is a failure, and so is using every block you have.
     """
 
+    history: dspy.History = dspy.InputField(
+        desc="earlier turns in this thread. A follow-up is about the SAME incident: "
+        "keep the identifiers, services and numbers you already reported consistent, "
+        "and answer only what was just asked rather than restating the whole surface."
+    )
     request: str = dspy.InputField(desc="what the operator typed")
 
     severity: Severity = dspy.OutputField(desc="how bad this is")
     source: str = dspy.OutputField(
         desc="which backend systems this answer came from, comma separated, "
         "e.g. 'cloudwatch, deploy-log, runbook-index'"
+    )
+    recap: str = dspy.OutputField(
+        desc="one line stating what you found and what you asked for, so a later turn "
+        "in this thread can stay consistent with it without re-reading the surface"
     )
     blocks: list[Block] = dspy.OutputField(
         desc="the surface, in reading order, 7 to 11 blocks of varied kinds. Every "
@@ -528,7 +537,7 @@ def blocks_to_surface(
 ) -> ui.ComponentTree:
     """Build the surface the model asked for, one component per block it chose."""
     blocks = list(getattr(prediction, "blocks", None) or [])[:MAX_BLOCKS]
-    source = str(getattr(prediction, "source", "") or "").strip()
+    source = plain(str(getattr(prediction, "source", "") or "")).strip()
 
     # the signature types severity as a Literal, but a prediction is not always a
     # validated one - a snapshot dict or a partial parse reaches here too - so an
@@ -570,8 +579,12 @@ class Composer(dspy.Module):
         super().__init__()
         self.compose = dspy.Predict(ComposeSurface)
 
-    async def aforward(self, request: str) -> dspy.Prediction:
-        return await self.compose.acall(request=request)
+    async def aforward(
+        self, request: str, history: dspy.History | None = None
+    ) -> dspy.Prediction:
+        return await self.compose.acall(
+            request=request, history=history or dspy.History(messages=[])
+        )
 
 
 def gallery_surface(*, surface_id: str = "gallery") -> ui.ComponentTree:
