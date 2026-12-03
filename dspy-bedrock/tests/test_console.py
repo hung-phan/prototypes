@@ -154,7 +154,7 @@ async def test_the_console_page_is_served_at_the_root():
 
     assert page.status_code == 200
     assert "text/html" in page.headers["content-type"]
-    assert "select rail" in page.text
+    assert "AG-UI events" in page.text
     assert css.status_code == 200
     assert js.status_code == 200
 
@@ -163,7 +163,7 @@ async def test_the_self_hosted_font_is_served_so_the_page_needs_no_cdn():
     transport = httpx.ASGITransport(build_app())
 
     async with httpx.AsyncClient(transport=transport, base_url="http://testserver") as c:
-        font = await c.get("/fonts/archivo-narrow-latin.woff2")
+        font = await c.get("/fonts/archivo-latin.woff2")
 
     assert font.status_code == 200
     assert len(font.content) > 1000
@@ -222,3 +222,46 @@ async def test_an_unrenderable_surface_becomes_a_run_error_not_a_bad_payload(mon
     assert errors
     assert "unrenderable surface" in errors[0]["message"]
     assert not [e for e in events if e["type"] == "CUSTOM"]
+
+
+async def test_the_langgraph_route_answers_then_critiques():
+    """The graph demo's own route. Its events are node milestones rather than tokens,
+    which is the comparison the console puts beside the streamed routes."""
+    from dspy_bedrock.graph import build_graph
+
+    class Drafted(dspy.Module):
+        async def aforward(self, question: str) -> dspy.Prediction:
+            return dspy.Prediction(answer=f"pool because: {question}")
+
+    class Judged(dspy.Module):
+        async def aforward(self, question: str, answer: str) -> dspy.Prediction:
+            return dspy.Prediction(verdict="adequate")
+
+    app = build_app(graph=build_graph(draft=Drafted(), critique=Judged()))
+    events = await run_events("/graph", app=app)
+    types = [event["type"] for event in events]
+    fields = [
+        event["metadata"]["field"]
+        for event in events
+        if event["type"] == "TEXT_MESSAGE_START"
+    ]
+
+    assert types[0] == "RUN_STARTED"
+    assert types[-1] == "RUN_FINISHED"
+    assert "RUN_ERROR" not in types
+    assert fields == ["answer", "verdict"]
+
+
+async def test_a_failing_graph_is_reported_as_run_error_not_raised():
+    """A UI that loses the connection learns nothing; the run has to terminate itself."""
+
+    class Broken:
+        async def ainvoke(self, _state):
+            raise RuntimeError("the graph fell over")
+
+    events = await run_events("/graph", app=build_app(graph=Broken()))
+    errors = [e for e in events if e["type"] == "RUN_ERROR"]
+
+    assert errors
+    assert errors[0]["message"] == "the graph fell over"
+    assert events[-1]["type"] == "RUN_ERROR", "nothing should follow the error"

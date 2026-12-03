@@ -16,56 +16,76 @@ make demo       # non-interactive walkthrough; same requirements
 
 ## The console
 
-`make web` serves a page at <http://127.0.0.1:8000>. It is the demo worth looking at,
-because the two claims that matter here are invisible in a passing test: that tokens
-arrive *progressively*, and that an A2UI surface becomes components the **client** chose.
+`make web` serves a page at <http://127.0.0.1:8000>: demos on the left, a conversation
+thread in the middle, the AG-UI event stream on the right.
 
 ```
- DSPY-BEDROCK   RUN 002  ELAPSED 01.20s  FRAMES 45      [ incident note ][ THREAD IT ]
- SELECT RAIL / ONE FRAME PER AG-UI EVENT
- ███████████████████████████████████████████████████████████████████████████████████
- 00.96  00.96  01.11  01.12  01.12  01.12  01.12  01.22  01.22  01.22        ⚑
- TOKEN  TOKEN  TOKEN  TOKEN  TOKEN  TOKEN  TOKEN  MSG    STATE  SURFACE   CLOSED ✕
- ███████████████████████████████████████████████████████████████████████████████████
- ┌──────────────────────────────────────────────────┐        SEVERITY
- │ THE RECORD / TOKENS AS THEY LAND                 │         ┌──────┐
- │ HEADLINE                                         │         │ HIGH │  ← struck, not
- │ Checkout Page Not Completing Payment for EU…     │         └──────┘    coloured
- │ SUMMARY                                          │
- │ Customers in the EU are reporting that the…█     │
- └──────────────────────────────────────────────────┘
+┌─ dspy-bedrock ─┬───────────────────────────────────┬─ AG-UI events ─────────┐
+│ DEMOS          │ Incident triage                   │ 47 events in 10 rows   │
+│ ▸ Incident     │ The model returns five plain      │                        │
+│   triage       │ strings. Your code maps them…     │ 0.01s run started      │
+│   Streaming    │                                   │ 1.24s text msg start   │
+│   answer       │        ┌──────────────────────┐   │ 1.24s text msg content │
+│   LangGraph:   │        │ Customers in the EU… │   │        ×6              │
+│   draft then   │        └──────────────────────┘   │ 1.25s text msg start   │
+│   critique     │                                   │ 1.25s text msg content │
+│                │ ┌─ A2UI SURFACE · TEXT, CARD ─┐   │        ×33             │
+│ THREADS        │ │ Checkout Page Stuck in EU   │   │ 1.95s state snapshot   │
+│ ▸ Customers…   │ │ severity: high              │   │ 1.95s custom           │
+│                │ │ ─────────────────────────   │   │ 1.95s run finished     │
+│                │ │ EU card payments are…       │   │                        │
+│                │ └─────────────────────────────┘   │                        │
+│                │ ┌─────────────────────[ Send ]┐   │                        │
+└────────────────┴───────────────────────────────────┴────────────────────────┘
 ```
 
-The world is a film cutting bench flattened into a sheet: one perforated rail crosses
-the page, each AG-UI event is a punched frame banded with its offset from run start,
-the A2UI surface is a white window cut into the strip, and state is a **mark** rather
-than a hue — grease cross struck, tape band committed, folded flag at the live edge.
-Scrub the rail by dragging or with the arrow keys; it snaps to frame pitch. Click any
-frame for that event's raw JSON.
+Four demos, each a different path through the stack and each a thread you can keep
+talking to:
 
-Vanilla HTML, CSS and JS served by the same FastAPI app that streams the events, so
-there is no build step, no runtime CDN fetch, and no second origin. The font is
-self-hosted. The page is a client: it parses the SSE itself and resolves A2UI's flat
-id-referencing component list into DOM in the browser, which is where that work
-belongs.
+| Demo | Route | What it shows |
+|---|---|---|
+| Incident triage | `POST /a2ui` | DSPy fills a typed signature; your code maps it to A2UI components |
+| Prompt injection | `POST /a2ui` | the same run with a `Button` and a `Script` spliced in, and what the renderer does with them |
+| Streaming answer | `POST /` | One `dspy.Predict`, tokens as they are generated |
+| LangGraph: draft then critique | `POST /graph` | Two async DSPy nodes; **node milestones, not tokens** |
+
+Putting the last two side by side is the comparison worth having: the streamed route's
+events spread over a second or two, the graph's all land at once, because a graph node
+reports when it finishes rather than as it generates.
+
+Vanilla HTML/CSS/JS from the same FastAPI app, no build step, no runtime CDN fetch, font
+self-hosted, same origin so no CORS. The browser is the AG-UI client: it parses the SSE
+itself and resolves A2UI's flat id-referencing component list into DOM.
 
 ### The closed set, demonstrated rather than claimed
 
-The component map in `web/app.js` is a closed set — `Card`, `Column`, `Row`, `Text`,
-`Divider`. A component the server names but the map does not hold can only become a
-label and a pin in the bin; it can never become behaviour. **Push an injected component
-through** replays the surface with a `Button` carrying an `OpenUrl` action and a
-`Script` spliced in, exactly as a prompt injection would, through the real renderer on
-the real code path. Result: two inert labels, two pins, and zero live links, buttons or
-scripts in the DOM.
+`RENDERABLE` in `web/app.js` holds `Card`, `Column`, `Row`, `Text`, `Divider`. The
+**Prompt injection** demo runs a real triage, then splices in a `Button` carrying
+`OpenUrl: http://evil.example/collect` and a `Script` that would exfiltrate cookies,
+exactly as a prompt injection would — same renderer, same code path. The surface header
+reads `2 refused: Button, Script`, both render as inert labels, and there are **zero**
+live links, buttons or scripts in the DOM.
 
-The server validates too, with the same resolver the tests cover, so a surface the
-closed renderer could not draw never reaches the wire.
+The server validates with the same resolver before anything reaches the wire.
+**Adding to that set is a security decision, not a styling one** — which is what
+`DESIGN.md` says about it too.
+
+### This is the second design
+
+The first was a film cutting bench: a perforated rail, state written as grease marks,
+components hung on pins in a bin. More committed, and much worse at the job. It needed
+a legend, and a UI that needs a key makes you learn a metaphor before you learn the
+architecture. It shipped, it was tested, and the verdict was that it was too
+complicated to browse.
+
+The lesson worth keeping: on a surface whose purpose is comprehension, familiarity is
+the feature, and a strong world is a tax the visitor pays first. `DESIGN.md` records
+both the current system and why the previous one was replaced.
 
 ### `dspy.streamify` is single use, and that is a trap
 
-The bug this page found, and the most useful thing in this section. A streamified
-module keeps per-run state in its `StreamListener`:
+Found by building the first version of this page. A streamified module keeps per-run
+state in its `StreamListener`:
 
 | | deltas |
 |---|---|
@@ -74,18 +94,16 @@ module keeps per-run state in its `StreamListener`:
 | the same callable, run 3, *different prompt* | **0** |
 | a fresh callable per run | 43, 44 |
 
-Build it once at application startup — the obvious thing to do, and what this repo did
-until now — and streaming works for exactly one request and then silently stops
-forever, with no error and no failed test. Both routes now build theirs per request,
-and `test_two_runs_in_one_process_both_stream_tokens` is the guard.
+Build it once at application startup — the obvious thing to do — and streaming works
+for exactly one request and then silently stops forever, with no error and no failing
+test. Both routes build theirs per request, and
+`test_two_runs_in_one_process_both_stream_tokens` is the guard.
 
 ### Streaming granularity is not constant
 
-The rail makes the cadence legible, and it varies per call. In the capture above the
-first tokens land at 00.96s and the last at 01.22s; other runs of the same prompt
-spread 41 deltas over 0.69s, and a ~250-word generation gives 215 deltas over 2.69s.
-Four short triage fields arrive in a single provider chunk — technically streamed,
-indistinguishable from not. That is why the page streams the long `summary` field:
+The inspector groups repeats, so the `×N` pills show it directly. Four short triage
+fields arrive in a single provider chunk — technically streamed, indistinguishable from
+not. Measured:
 
 | output | deltas | span |
 |---|---|---|
@@ -95,11 +113,10 @@ indistinguishable from not. That is why the page streams the long `summary` fiel
 
 ### A cached call emits no token events at all
 
-Found by dogfooding the earlier terminal UI, and it applies here. Re-running an
-identical note replays from DSPy's cache, so the run goes `RUN_STARTED →
-STATE_SNAPSHOT → CUSTOM → RUN_FINISHED` with not one `TEXT_MESSAGE_*`. The record pane
-sits empty and nothing is wrong. `serve()` sets `cache=False` for that reason — a
-streaming demo with caching on is self-defeating.
+Re-running an identical note replays from DSPy's cache, so the run goes `RUN_STARTED →
+STATE_SNAPSHOT → CUSTOM → RUN_FINISHED` with not one `TEXT_MESSAGE_*`. The thread shows
+a reply with no typing and nothing is wrong. `serve()` sets `cache=False` for that
+reason.
 
 ## Verified against real Bedrock
 
@@ -276,7 +293,7 @@ src/dspy_bedrock/
   sigv4.py       SigV4 transport for the native OpenAI provider
   streaming.py   DSPy stream -> AG-UI events   <- the architecture
   graph.py       LangGraph with async DSPy nodes
-  server.py      AG-UI endpoint (loopback only): / and /a2ui
+  server.py      AG-UI endpoints (loopback only): /, /a2ui, /graph
   demo.py        end-to-end
   a2ui_render.py A2UI flat list -> tree, used to validate before the wire
   web/           the console: index.html, app.css, app.js, self-hosted font
