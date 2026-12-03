@@ -19,6 +19,19 @@ colors:
   on-window-accent: "#a63d0d"
   grease: "#f1ece0"
   card-window: "#e7e0d0"
+  on-flag-ink: "#2a0d02"
+  on-flag-idle: "#8a3a10"
+  on-flag-disabled: "#2a1206"
+  tag-strong: "#4a4234"
+  cut-edge: "#00000055"
+  cut-wash: "#00000026"
+  rule-soft: "#00000038"
+  rule-hair: "#00000040"
+  inset-hair: "#00000030"
+  lift-near: "#00000066"
+  lift-far: "#000000aa"
+  lift-pin: "#00000080"
+  scrim: "#000000c4"
 typography:
   display:
     fontFamily: "Archivo Narrow, Helvetica Neue Condensed, sans-serif"
@@ -33,6 +46,12 @@ typography:
     lineHeight: 1.45
     letterSpacing: "0.01em"
     fontFeature: "tabular-nums"
+  body-strong:
+    fontFamily: "Archivo Narrow, Helvetica Neue Condensed, sans-serif"
+    fontSize: "17px"
+    fontWeight: 700
+    lineHeight: 1.52
+    letterSpacing: "0.005em"
   label:
     fontFamily: "Archivo Narrow, Helvetica Neue Condensed, sans-serif"
     fontSize: "11px"
@@ -47,7 +66,7 @@ spacing:
   window-pad: "26px"
   gutter: "28px"
   pitch: "74px"
-  rail: "92px"
+  rail: "132px"
 components:
   button-primary:
     backgroundColor: "{colors.flag}"
@@ -60,7 +79,7 @@ components:
     textColor: "{colors.flag-text}"
   button-primary-disabled:
     backgroundColor: "{colors.flag-deep}"
-    textColor: "#2a1206"
+    textColor: "{colors.on-flag-disabled}"
   button-on-flag:
     backgroundColor: "{colors.sheet}"
     textColor: "{colors.flag}"
@@ -83,11 +102,32 @@ components:
     textColor: "{colors.flag-text}"
     typography: "{typography.label}"
     rounded: "{rounded.none}"
-    padding: "7px 8px 6px"
+    padding: "12px 8px 10px"
     width: "{spacing.pitch}"
   frame-punched:
     backgroundColor: "{colors.sheet}"
     textColor: "{colors.label}"
+  spent-run:
+    textColor: "{colors.muted-warm}"
+    typography: "{typography.label}"
+  spent-cell:
+    backgroundColor: "{colors.flag-deep}"
+    rounded: "{rounded.none}"
+    width: "7px"
+    height: "15px"
+  spent-cell-struck:
+    backgroundColor: "{colors.muted}"
+  stream-state-idle:
+    textColor: "{colors.muted}"
+    typography: "{typography.body}"
+  stream-state-open:
+    textColor: "{colors.flag}"
+  stream-state-closed:
+    textColor: "{colors.window}"
+  stream-state-failed:
+    backgroundColor: "{colors.flag-deep}"
+    textColor: "{colors.window}"
+    padding: "0 6px"
   a2ui-card:
     backgroundColor: "{colors.card-window}"
     textColor: "{colors.window-ink}"
@@ -96,16 +136,32 @@ components:
   a2ui-text-caption:
     textColor: "{colors.on-window-muted}"
     typography: "{typography.label}"
+  a2ui-text-lede:
+    textColor: "{colors.window-ink}"
+    typography: "{typography.body-strong}"
+  record-block:
+    textColor: "{colors.window-ink}"
+    typography: "{typography.body}"
+  record-block-live:
+    textColor: "{colors.window-ink}"
+    typography: "{typography.body-strong}"
   pin:
     backgroundColor: "{colors.sheet-lift}"
     textColor: "{colors.flag}"
     rounded: "{rounded.none}"
     padding: "9px 13px 10px"
+  grade-panel:
+    backgroundColor: "{colors.flag}"
+    textColor: "{colors.flag-text}"
+    rounded: "{rounded.none}"
+    padding: "18px 22px 22px"
   grade-mark:
-    textColor: "{colors.flag}"
+    textColor: "{colors.flag-text}"
     typography: "{typography.display}"
     rounded: "{rounded.none}"
     padding: "0 4px"
+  grade-mark-unset:
+    textColor: "{colors.on-flag-idle}"
   tick-label:
     textColor: "{colors.flag}"
     typography: "{typography.label}"
@@ -124,10 +180,11 @@ components:
 **Creative North Star: "The Cutting Bench"**
 
 A run of the pipeline is a strip of film being cut, not a dashboard being read. The page
-is a black sheet with one orange perforated band laid across it at a fixed height, cream
-windows punched through, and pins hanging below. Every surface is either the sheet, the
-flag field, or a punched window; there is no third material, no panel chrome, and no
-container that exists only to hold something. The film grain over the whole page
+is a black sheet with three orange fields laid on it — the perforated rail across the top
+at a fixed height, the severity panel in the fold's right column, and the bin at the foot
+— cream windows punched through, and pins hanging below. Every surface is either the
+sheet, a flag field, or a punched window; there is no third material, no panel chrome, and
+no container that exists only to hold something. The film grain over the whole page
 (`feTurbulence` at `baseFrequency 0.62`, four octaves, desaturated, 30% at `soft-light`)
 is the statement that this world is printed rather than rendered.
 
@@ -141,14 +198,18 @@ this page invents a new mark; it does not reach for a new colour.
 
 Density is high and flat. Type runs at three sizes and three sizes only — a label size,
 a body size, and the single display mark — and rank is carried by cell count, weight and
-caps rather than by points. A window may span thirteen frame cells while its own heading
-stays at the hairline label size. That is the discipline that replaces a type ramp.
+caps rather than by points. A window may span fifteen frame cells while its own heading
+stays at the hairline label size, and the one block of the record still arriving is set
+700 against 400 for everything settled. That is the discipline that replaces a type ramp:
+when something needs to be the thesis, it gains weight or cells, never points.
 
 **Key Characteristics:**
 - One ink: flag orange on true black; cream punched windows are the only light surfaces.
+- Three orange fields — rail, severity panel, bin — at 25% of the page, 18% of the
+  desktop first viewport, 19% of the mobile one.
 - State is a mark (cross, tape, flag, punch), never a hue.
 - `--pitch` (74px) is the frame width *and* the layout's unit of rank.
-- Three type sizes: label (11px), body (17px), one display mark.
+- Three type sizes: label (11px), body (17px), one display mark; weight ranks within a size.
 - Zero radius, zero gradient fills, one condensed grotesk, self-hosted.
 - Printed, not rendered: full-page film grain, hand marks, hanging pins.
 
@@ -158,18 +219,18 @@ One ink over one ground: a saturated flag orange on a near-black sheet, with a w
 standing in for paper wherever running text has to be read.
 
 ### Primary
-- **Flag Orange** (`{colors.flag}`): the ink. The rail's whole field, the bin's whole
-  ground, the wordmark, section ticks, the severity mark, the caret, the primary button,
-  focus rings and the selection highlight. It is allowed to hold roughly a third of any
-  screen as a field, which is the inverse of the usual accent discipline — the field is
-  the point.
+- **Flag Orange** (`{colors.flag}`): the ink. Three whole fields — the rail, the fold's
+  severity panel, the bin — plus the wordmark, section ticks on black, the caret, the
+  primary button, focus rings and the selection highlight. It is allowed to hold a field
+  rather than an accent, which is the inverse of the usual discipline: the field is the
+  point.
 - **Hot Flag** (`{colors.flag-bright}`): button hover only. The one brighter step.
 - **Deep Flag** (`{colors.flag-deep}`): structural orange at hairline weight — the header
   band's bottom rule, input borders, scrollbar thumbs, spent-run cells, pin insets, and
   the disabled button ground. Where orange has to be a line rather than a field, it is
   this tone.
 - **Flag Text** (`{colors.flag-text}`): the near-black that sits *on* orange — button
-  labels, frame text, bin copy.
+  labels, frame text, bin copy, and the severity display mark itself.
 
 ### Neutral
 - **Sheet Black** (`{colors.sheet}`): the page. Also the punch-through: a refused cell and
@@ -201,6 +262,29 @@ regression in this system.
   captions, leader lines, empty-state copy.
 - **On-Window Accent** (`{colors.on-window-accent}`): the darkened orange used when orange
   must appear *on* cream. Flag orange itself is never set on a window.
+
+### On-flag tints
+Orange is a ground three times over, so the ink that sits on it is tokenised rather than
+left inline. These are the third ground, and they are not interchangeable with the sheet
+or window families.
+- **On-Flag Ink** (`{colors.on-flag-ink}`): the reading tint on an orange field — a
+  frame's elapsed offset, the severity panel's tick and note, the bin's copy.
+- **On-Flag Idle** (`{colors.on-flag-idle}`): the one recessed tint on orange, used for
+  the severity mark before a level is committed (the em dash).
+- **On-Flag Disabled** (`{colors.on-flag-disabled}`): the label on a disabled button,
+  whose ground has dropped to deep flag.
+- **Tag Strong** (`{colors.tag-strong}`): the component *type* in a leader line, the one
+  near-neutral in the system; it is warm grey so the type reads stronger than its id
+  without becoming a second accent.
+
+### Structural alphas
+Every edge, rule, lift and scrim in the system is black at an alpha, named so a shadow or
+a hairline cannot be invented inline. `{colors.cut-edge}` is a frame's right edge;
+`{colors.cut-wash}` is a frame's hover darkening; `{colors.rule-soft}` and
+`{colors.rule-hair}` are the A2UI divider and the leader-line rule; `{colors.inset-hair}`
+is a card's crease; `{colors.lift-near}`, `{colors.lift-far}` and `{colors.lift-pin}` are
+the three depths of drop; `{colors.scrim}` is the dialog's veil. None of them is ever a
+tinted shadow — see The Black-Shadow Rule.
 
 ### Named Rules
 **The One Ink Rule.** There is exactly one hue. Orange on black, cream for reading. A new
