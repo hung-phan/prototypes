@@ -36,6 +36,7 @@ from dspy_bedrock.compose import (
     When,
     blocks_to_surface,
     gallery_surface,
+    plain,
     safe_media_url,
     safe_url,
 )
@@ -376,3 +377,53 @@ async def test_the_composer_parses_the_union_back_into_blocks():
 
 def test_the_gallery_claims_no_severity_because_it_is_not_an_incident():
     assert "static — no model ran" in texts(gallery_surface())[0]
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("since **11:14 UTC**", "since 11:14 UTC"),
+        ("the `/v2/charge` endpoint", "the /v2/charge endpoint"),
+        ("__p99__ latency", "p99 latency"),
+        ("**bold** and `code` and __under__", "bold and code and under"),
+        ("spike to **94.7%**\nfrom **0.4%**", "spike to 94.7%\nfrom 0.4%"),
+        # a lone marker is more often a glob or a footnote than emphasis
+        ("match *.py files", "match *.py files"),
+        ("2 * 3 = 6", "2 * 3 = 6"),
+        ("a ** b", "a ** b"),
+        ("", ""),
+    ],
+)
+def test_markdown_emphasis_is_stripped_rather_than_rendered(raw, expected):
+    """The renderer sets textContent, which is what keeps markup out of a surface - so
+    `**bold**` arrives as literal asterisks. Stripping the markers keeps the words;
+    interpreting them as HTML would reopen the hole textContent closes."""
+    assert plain(raw) == expected
+
+
+def test_a_composed_text_block_carries_no_emphasis_markers():
+    tree = surface_of(Prose(text="`payment-gateway-eu` failed at **11:14 UTC**"))
+
+    assert "payment-gateway-eu failed at 11:14 UTC" in texts(tree)
+
+
+@pytest.mark.parametrize(
+    ("block", "component", "field"),
+    [
+        (Checklist(steps=[Step(label="roll back `v2.14.1`")]), "CheckBox", "label"),
+        (Reply(label="**notes**"), "TextField", "label"),
+        (
+            Choices(label="r", options=[Option(label="`eu-west-1`", value="e")]),
+            "ChoicePicker",
+            None,
+        ),
+    ],
+)
+def test_labels_that_bypass_the_text_helper_are_cleaned_too(block, component, field):
+    """CheckBox, TextField and ChoicePicker carry their own label strings rather than
+    wrapping a Text, so they would otherwise keep the markers."""
+    entry = first(surface_of(block), component)
+    rendered = entry[field] if field else " ".join(o["label"] for o in entry["options"])
+
+    assert "`" not in rendered
+    assert "**" not in rendered

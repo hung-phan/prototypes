@@ -41,7 +41,7 @@ from dspy_bedrock.a2ui_render import Surface, SurfaceError
 from dspy_bedrock.a2ui_ui import A2uiTriage, surface_to_agui, triage_to_surface
 from dspy_bedrock.compose import Composer, blocks_to_surface, gallery_surface
 from dspy_bedrock.graph import Draft, build_graph
-from dspy_bedrock.lm import compose_lm
+from dspy_bedrock.lm import compose_context
 from dspy_bedrock.streaming import dspy_stream_to_agui, stream_module
 
 DEFAULT_HOST = "127.0.0.1"
@@ -149,7 +149,8 @@ def build_app(
     composer = compose if compose is not None else Composer()
 
     def composing() -> AbstractContextManager[Any]:
-        return nullcontext() if compose is not None else dspy.context(lm=compose_lm())
+        """An injected composer keeps the ambient LM and adapter; ours pins both."""
+        return nullcontext() if compose is not None else compose_context()
 
     @app.post("/compose")
     async def run_compose(run_input: RunAgentInput, request: Request):

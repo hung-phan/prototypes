@@ -63,9 +63,25 @@ streaming one: the streamed route's events spread over a second or two, the grap
 land at once, because a graph node reports when it finishes rather than as it generates.
 
 The composed route runs on a stronger model (`config.COMPOSE_MODEL_ID`) with a larger
-token budget. Both are properties of the route, not preferences: a small model produces
-a valid surface full of generic values (`Deploy ID: 12345`), which reads as a mock
-rather than a console, and 1024 tokens truncates a composed surface mid-block.
+token budget, and pins its own adapter. All three are properties of the route, not
+preferences:
+
+- a small model produces a valid surface full of generic values (`Deploy ID: 12345`),
+  which reads as a mock rather than a console;
+- 1024 tokens truncates a composed surface mid-block;
+- **the adapter is a request count.** Bedrock refuses litellm's native structured
+  output for the composing model, so DSPy's *default* adapter spends two requests per
+  run — one carrying a `json_schema` `response_format`, then litellm's retry without
+  it. Measured 2 calls against 1 with `ChatAdapter(use_json_adapter_fallback=False)`.
+  `configure_litellm` sets that globally, but `compose_context` pins it on the route so
+  a caller who skips the global setup does not silently pay double.
+
+The model writes plain prose, not markdown, because the renderer sets `textContent` —
+which is the property that keeps markup out of a surface in the first place. Emphasis
+markers the model adds out of habit (`**94.7%**`, backticks around a path) would
+otherwise arrive as literal punctuation, so `compose.plain` strips the paired markers
+and keeps the words. Interpreting them as HTML would reopen exactly the hole
+`textContent` closes.
 
 Vanilla HTML/CSS/JS from the same FastAPI app, no build step, no runtime CDN fetch, font
 self-hosted, same origin so no CORS. The browser is the AG-UI client: it parses the SSE

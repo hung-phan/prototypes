@@ -176,3 +176,23 @@ def test_compose_lm_pins_the_stronger_model_and_a_bigger_token_budget():
     assert lm.model == f"bedrock/{COMPOSE_MODEL_ID}"
     assert lm.kwargs["max_tokens"] == COMPOSE_MAX_TOKENS
     assert COMPOSE_MAX_TOKENS > 1024
+
+
+def test_compose_context_pins_the_adapter_as_well_as_the_lm():
+    """Bedrock refuses litellm's native structured output for the composing model, so
+    DSPy's default adapter spends two requests per run: one carrying a `json_schema`
+    `response_format`, then litellm's retry without it. Measured 2 against 1."""
+    pytest.importorskip("litellm", reason="needs `uv sync --extra litellm`")
+
+    from dspy.dsp.utils.settings import settings
+
+    from dspy_bedrock.config import COMPOSE_MODEL_ID
+    from dspy_bedrock.lm import compose_context
+
+    with compose_context(Settings(profile="p", region="us-east-1")):
+        adapter = settings.adapter
+        model = settings.lm.model
+
+    assert isinstance(adapter, dspy.ChatAdapter)
+    assert adapter.use_json_adapter_fallback is False
+    assert model == f"bedrock/{COMPOSE_MODEL_ID}"
