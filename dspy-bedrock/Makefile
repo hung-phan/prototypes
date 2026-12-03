@@ -1,0 +1,34 @@
+.PHONY: help install fmt lint types test test-cov check demo clean
+
+help:
+	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-12s %s\n", $$1, $$2}'
+
+install: ## sync the venv (Python 3.15 via .mise.toml)
+	uv sync
+
+fmt: ## format and auto-fix
+	uv run ruff format .
+	uv run ruff check --fix .
+
+lint: ## lint without changing anything
+	uv run ruff check .
+	uv run ruff format --check .
+
+types: ## type check
+	uv run ty check
+
+test: ## run the suite in parallel, no AWS calls
+	uv run pytest -q
+
+test-cov: ## run with coverage on src/
+	uv run pytest -q --cov --cov-report=term-missing
+
+# what CI should run
+check: lint types test ## lint + types + tests
+
+demo: ## end-to-end demo; needs .env and real Bedrock credentials
+	uv run python -m dspy_bedrock.demo
+
+clean:
+	rm -rf .pytest_cache .ruff_cache .coverage htmlcov
+	find . -name __pycache__ -type d -prune -exec rm -rf {} +

@@ -41,8 +41,8 @@ steps, and do not stop at "pushed, shall I open a PR?".
 - Never commit straight to `master` — go through a PR so CI gates it, even when you
   are the only one looking.
 - A red build is yours to fix, not to hand back.
-- Squash when the branch has noisy intermediate commits; keep the history when the
-  commits are each meaningful.
+- **Always squash merge** (`gh pr merge --squash --delete-branch`). One commit per PR on
+  `master`, whatever the branch looked like.
 - Write the PR body for someone who was not here: what changed, why, what you chose
   not to do.
 
