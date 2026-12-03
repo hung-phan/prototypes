@@ -1,0 +1,11 @@
+.env
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+gepa_logs/
+*.json.gz
+.ruff_cache/
+*.egg-info/
+htmlcov/
+.coverage

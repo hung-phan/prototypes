@@ -1,0 +1,85 @@
+"""The LangGraph graph: two async DSPy nodes in sequence, driven over a fake LM."""
+
+import dspy
+import pytest
+
+from dspy_bedrock.graph import CritiqueModule, DraftModule, build_graph
+
+pytest.importorskip("litellm", reason="needs `uv sync --extra litellm`")
+
+
+def fake_lm(answer: str) -> dspy.LM:
+    """litellm's own mock_response: no AWS, no spend, no custom engine."""
+    return dspy.LM(
+        "bedrock/amazon.nova-lite-v1:0",
+        engine="litellm",
+        aws_region_name="us-east-1",
+        temperature=0,
+        max_tokens=64,
+        cache=False,
+        mock_response=answer,
+    )
+
+
+ANSWER = "[[ ## answer ## ]]\nPooling reuses sockets.\n\n[[ ## completed ## ]]"
+VERDICT = "[[ ## verdict ## ]]\nAdequate but terse.\n\n[[ ## completed ## ]]"
+
+
+async def test_both_node_modules_are_async_only():
+    """They define aforward and no forward, which is what makes them unusable by a
+    sync optimizer - the constraint behind any sync shim."""
+    for module in (DraftModule(), CritiqueModule()):
+        assert hasattr(module, "aforward")
+        assert not hasattr(module, "forward")
+
+
+class StubDraft(dspy.Module):
+    async def aforward(self, question: str) -> dspy.Prediction:
+        return dspy.Prediction(answer=f"drafted:{question}")
+
+
+class StubCritique(dspy.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.seen: list[tuple[str, str]] = []
+
+    async def aforward(self, question: str, answer: str) -> dspy.Prediction:
+        self.seen.append((question, answer))
+
+        return dspy.Prediction(verdict="adequate")
+
+
+async def test_the_graph_runs_draft_then_critique_passing_the_draft_along():
+    critique = StubCritique()
+    graph = build_graph(draft=StubDraft(), critique=critique)
+
+    result = await graph.ainvoke({"question": "why pool connections?"})
+
+    assert result["answer"] == "drafted:why pool connections?"
+    assert result["verdict"] == "adequate"
+    # the critique node must have received the draft, not just the question
+    assert critique.seen == [("why pool connections?", "drafted:why pool connections?")]
+
+
+async def test_the_graph_has_no_sync_entry_point():
+    """Every node is async, so invoke() cannot work - ainvoke is the only way in."""
+    graph = build_graph(draft=StubDraft(), critique=StubCritique())
+
+    with pytest.raises(Exception):  # noqa: B017 - langgraph wraps the node failure
+        graph.invoke({"question": "q"})
+
+
+async def test_a_node_module_can_be_awaited_directly():
+    with dspy.context(
+        lm=fake_lm(ANSWER), adapter=dspy.ChatAdapter(use_json_adapter_fallback=False)
+    ):
+        prediction = await DraftModule().acall(question="why pool?")
+
+    assert prediction.answer == "Pooling reuses sockets."
+
+
+async def test_a_sync_call_on_an_async_only_module_fails_loudly():
+    """There is no asyncify fallback in 3.5: __call__ needs forward, which these
+    modules deliberately do not have."""
+    with pytest.raises(AttributeError, match="forward"):
+        DraftModule()(question="why pool?")

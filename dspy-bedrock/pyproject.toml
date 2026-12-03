@@ -1,0 +1,106 @@
+[project]
+name = "dspy-bedrock"
+version = "0.1.0"
+description = "DSPy 3.5 + LangGraph on Bedrock: RLM, Flex, GEPA and async"
+# Upper bound is gepa's, not ours: gepa 0.1.4 declares <3.15, and when it fails to
+# install dspy.GEPA degrades to a silent (*args, **kwargs) stub rather than erroring.
+# Floor is 3.12 so this stays portable. .python-version pins 3.14, which
+# overrides the repo-root .mise.toml (3.15) for this project only.
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    "dspy[deno]==3.5.0",
+    "langgraph>=1.2.12",
+    "boto3>=1.43",
+    "python-dotenv>=1.0",
+    "gepa>=0.1.4",
+    "ag-ui-protocol>=1.0.0",
+    "fastapi>=0.165.0",
+    "uvicorn>=0.55.0",
+    "httpx>=0.29.0",
+    "a2ui-core>=0.8.0",
+    "a2ui-agent-sdk>=0.13.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-asyncio>=0.24",
+    "pytest-cov>=7.1.0",
+    "pytest-xdist>=3.8.0",
+    "ruff>=0.17.6",
+    "ty>=1.0.0",
+]
+
+[project.optional-dependencies]
+# Only needed for the litellm-compatibility route; the boto3 engine does not use it.
+litellm = ["dspy[litellm]==3.5.0"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/dspy_bedrock"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+# -n auto parallelises across cores; strict markers and config stop typos passing
+# silently; the suite must never reach the network
+addopts = [
+    "-n", "auto",
+    "--strict-markers",
+    "--strict-config",
+    "--import-mode=importlib",
+]
+markers = [
+    "bedrock: hits real Bedrock and costs money; needs RUN_BEDROCK_TESTS=1 and .env",
+    "deno: needs the Deno runtime for dspy.PythonInterpreter",
+]
+filterwarnings = [
+    "error::DeprecationWarning:dspy_bedrock.*",
+]
+
+[tool.coverage.run]
+source = ["src/dspy_bedrock"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 90
+src = ["src", "tests", "examples"]
+
+[tool.ruff.lint]
+select = [
+    "F",    # pyflakes
+    "E",    # pycodestyle errors
+    "W",    # pycodestyle warnings
+    "I",    # import sorting
+    "UP",   # pyupgrade
+    "B",    # bugbear
+    "C4",   # comprehensions
+    "SIM",  # simplify
+    "RUF",  # ruff-specific
+    "ASYNC",# async correctness - this project is async-heavy
+    "S",    # bandit security
+    "PTH",  # pathlib over os.path
+    "RET",  # return simplification
+    "TRY",  # exception antipatterns
+]
+ignore = [
+    "TRY003",  # long messages inline: our errors deliberately tell you how to fix them
+    "S101",    # assert is how pytest works
+]
+
+[tool.ruff.lint.per-file-ignores]
+# examples print, and are meant to be read top to bottom
+"examples/*" = ["T201"]
+"tests/*" = ["S105", "S106"]  # fake credentials in fixtures are not secrets
+
+[tool.ty.src]
+include = ["src", "tests", "examples"]
