@@ -10,8 +10,7 @@ import json
 import dspy
 import pytest
 
-from dspy_bedrock.a2ui_ui import surface_to_agui, triage_to_surface
-from dspy_bedrock.ui.a2ui_render import (
+from dspy_bedrock.a2ui_render import (
     RENDERABLE,
     Surface,
     SurfaceError,
@@ -19,6 +18,7 @@ from dspy_bedrock.ui.a2ui_render import (
     to_lines,
     walk,
 )
+from dspy_bedrock.a2ui_ui import surface_to_agui, triage_to_surface
 
 
 def prediction(**fields) -> dspy.Prediction:

@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>dspy-bedrock — select rail</title>
+<link rel="stylesheet" href="app.css">
+<link rel="icon" href="data:,">
+</head>
+<body>
+
+<svg class="grain" aria-hidden="true" focusable="false">
+  <filter id="grain-filter">
+    <feTurbulence type="fractalNoise" baseFrequency="0.82" numOctaves="3" stitchTiles="stitch"/>
+    <feColorMatrix type="saturate" values="0"/>
+  </filter>
+  <rect width="100%" height="100%" filter="url(#grain-filter)"/>
+</svg>
+
+<header class="band">
+  <h1 class="wordmark">dspy&#8209;bedrock</h1>
+
+  <dl class="slate">
+    <div><dt>run</dt><dd id="run-no">—</dd></div>
+    <div><dt>elapsed</dt><dd id="elapsed">—</dd></div>
+    <div><dt>frames</dt><dd id="frame-count">0</dd></div>
+  </dl>
+
+  <form class="loader" id="loader" autocomplete="off">
+    <label class="field">
+      <span>incident note</span>
+      <input id="note" name="note" type="text" required
+             value="Customers in the EU report the checkout page spins forever after they press pay. Started about 20 minutes ago. Card payments only.">
+    </label>
+    <button id="run" type="submit">Thread it</button>
+  </form>
+</header>
+
+<main>
+
+  <section class="rail-block" aria-labelledby="rail-h">
+    <h2 id="rail-h" class="tick">select rail / one frame per AG&#8209;UI event</h2>
+
+    <div class="rail" id="rail" tabindex="0" role="group"
+         aria-label="AG-UI event frames. Drag or use arrow keys to scrub.">
+      <div class="perf perf-top" aria-hidden="true"></div>
+      <ol class="strip" id="strip"></ol>
+      <div class="perf perf-bot" aria-hidden="true"></div>
+    </div>
+
+    <p class="legend">
+      <span><i class="mk mk-cross" aria-hidden="true"></i>struck / run closed</span>
+      <span><i class="mk mk-tape" aria-hidden="true"></i>taped / state committed</span>
+      <span><i class="mk mk-flag" aria-hidden="true"></i>flagged / live edge</span>
+      <span><i class="mk mk-punch" aria-hidden="true"></i>punched / refused</span>
+    </p>
+  </section>
+
+  <div class="fold">
+    <section class="window record" id="record-window" aria-labelledby="record-h">
+      <h2 id="record-h" class="tick tick-dark">the record / tokens as they land</h2>
+      <p class="record-text" id="record" aria-live="polite" aria-atomic="false"></p>
+      <p class="empty" id="record-empty">Nothing threaded yet. Press <b>Thread it</b> and
+        the text arrives here a token at a time, straight off the wire.</p>
+    </section>
+
+    <aside class="grade" id="grade" aria-live="polite">
+      <h2 class="tick">severity</h2>
+      <p class="grade-mark" id="grade-mark" data-level="">—</p>
+      <p class="grade-note" id="grade-note">struck by hand once the model commits a
+        level, from a closed set of three. It is a mark, not a colour.</p>
+    </aside>
+  </div>
+
+  <section class="surface-block" aria-labelledby="surface-h">
+    <h2 id="surface-h" class="tick">the surface / components this client agreed to draw</h2>
+    <div class="window surface" id="surface" aria-live="polite"></div>
+    <p class="empty empty-dark" id="surface-empty">The model fills a typed signature; this
+      page maps those fields onto a closed set of components. Nothing it says can add one.</p>
+  </section>
+
+  <section class="bin" aria-labelledby="bin-h">
+    <h2 id="bin-h" class="tick">the bin / named but refused</h2>
+    <ul class="pins" id="pins"></ul>
+    <p class="bin-note" id="bin-note">Empty, and that is the point: every component in the
+      surface above came from the closed set.</p>
+    <div class="probe">
+      <button type="button" id="probe">Push an injected component through</button>
+      <p>Replays the surface above with a <code>Button</code> carrying an
+        <code>OpenUrl</code> action and a <code>Script</code> spliced in, as a prompt
+        injection would. Same renderer, same code path. Synthetic payload.</p>
+    </div>
+  </section>
+
+</main>
+
+<div class="sheet" id="sheet" hidden>
+  <div class="sheet-inner" role="dialog" aria-modal="true" aria-labelledby="sheet-h">
+    <h2 id="sheet-h"></h2>
+    <pre id="sheet-body"></pre>
+    <button type="button" id="sheet-close">Close</button>
+  </div>
+</div>
+
+<script src="app.js" defer></script>
+</body>
+</html>

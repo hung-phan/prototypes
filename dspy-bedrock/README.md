@@ -3,85 +3,103 @@
 A prototype answering one question: **can DSPy 3.5 + LangGraph + Bedrock + AG-UI be
 assembled into a streaming agent architecture, and what does each piece cost?**
 
-Python 3.14, DSPy 3.5.0, LangGraph 1.2, AG-UI 1.0, A2UI 1.0, Textual 8.2. Tests that
+Python 3.14, DSPy 3.5.0, LangGraph 1.2, AG-UI 1.0, A2UI 1.0. Tests that
 need no AWS and cost nothing, at 100% statement and branch coverage of `src/` — **plus
-a terminal UI and a live walkthrough against real Bedrock** (see below).
+a web console and a live walkthrough against real Bedrock** (see below).
 
 ```sh
 make install
 make check      # lint + types + tests + coverage gate
-make ui         # the terminal UI; needs .env, costs real Bedrock calls
+make web        # the console on http://127.0.0.1:8000; costs real Bedrock calls
 make demo       # non-interactive walkthrough; same requirements
 ```
 
-## The UI
+## The console
 
-`make ui` is the demo worth looking at, because the two claims that matter here are
-invisible in a passing test: that tokens arrive *progressively*, and that an A2UI
-surface becomes real widgets the **client** chose.
+`make web` serves a page at <http://127.0.0.1:8000>. It is the demo worth looking at,
+because the two claims that matter here are invisible in a passing test: that tokens
+arrive *progressively*, and that an A2UI surface becomes components the **client** chose.
 
 ```
-┌─ dspy-bedrock ───────────── http://127.0.0.1:41947/a2ui ──────────────┐
-│ Customers in the EU report the checkout page spins forever…          │
-├──────────────────────────────┬────────────────────────────────────────┤
-│ streamed tokens              │ A2UI surface                           │
-│ Checkout Page Not Completing │ ╭─ A2UI Card root ────────────────────╮ │
-│ Payment for EU Customers     │ │ Checkout Page Not Completing Pay…   │ │
-│                              │ │ severity: high                      │ │
-│ Customers in the EU are      │ │ ──────────────────────────────────  │ │
-│ experiencing an issue where  │ │ Customers in the EU are unable to…  │ │
-│ the checkout page spins      │ │ Card payments fail at the final…    │ │
-│ indefinitely after they      │ │ next: Investigate the checkout…     │ │
-│ press the pay button…        │ ╰─────────────────────────────────────╯ │
-│                              ├────────────────────────────────────────┤
-│                              │ TEXT_MESSAGE_CONTENT  ×41              │
-│                              │ STATE_SNAPSHOT                         │
-│                              │ CUSTOM → surface incident-live         │
-│                              │ RUN_FINISHED                           │
-└──────────────────────────────┴────────────────────────────────────────┘
+ DSPY-BEDROCK   RUN 002  ELAPSED 01.20s  FRAMES 45      [ incident note ][ THREAD IT ]
+ SELECT RAIL / ONE FRAME PER AG-UI EVENT
+ ███████████████████████████████████████████████████████████████████████████████████
+ 00.96  00.96  01.11  01.12  01.12  01.12  01.12  01.22  01.22  01.22        ⚑
+ TOKEN  TOKEN  TOKEN  TOKEN  TOKEN  TOKEN  TOKEN  MSG    STATE  SURFACE   CLOSED ✕
+ ███████████████████████████████████████████████████████████████████████████████████
+ ┌──────────────────────────────────────────────────┐        SEVERITY
+ │ THE RECORD / TOKENS AS THEY LAND                 │         ┌──────┐
+ │ HEADLINE                                         │         │ HIGH │  ← struck, not
+ │ Checkout Page Not Completing Payment for EU…     │         └──────┘    coloured
+ │ SUMMARY                                          │
+ │ Customers in the EU are reporting that the…█     │
+ └──────────────────────────────────────────────────┘
 ```
 
-It is a Textual app, so the whole client is Python. It starts uvicorn in a thread on
-`127.0.0.1` with **port 0** - the kernel picks a free port, so two can run at once -
-and then talks to its own endpoint over a real socket. The HTTP hop is the point: AG-UI
-is a transport protocol, and calling the module in-process would prove less.
+The world is a film cutting bench flattened into a sheet: one perforated rail crosses
+the page, each AG-UI event is a punched frame banded with its offset from run start,
+the A2UI surface is a white window cut into the strip, and state is a **mark** rather
+than a hue — grease cross struck, tape band committed, folded flag at the live edge.
+Scrub the rail by dragging or with the arrow keys; it snaps to frame pitch. Click any
+frame for that event's raw JSON.
 
-`ui/a2ui_render.py` resolves A2UI's flat id-referencing list into a tree;
-`ui/app.py` maps that tree onto Textual widgets. That mapping is a **closed set** - the
-client half of A2UI's security model. A component the server invents cannot become
-behaviour here; it becomes a visible `<unsupported X>` label, and `Surface.unsupported`
-names it.
+Vanilla HTML, CSS and JS served by the same FastAPI app that streams the events, so
+there is no build step, no runtime CDN fetch, and no second origin. The font is
+self-hosted. The page is a client: it parses the SSE itself and resolves A2UI's flat
+id-referencing component list into DOM in the browser, which is where that work
+belongs.
 
-### Three things dogfooding the UI found that the tests had not
+### The closed set, demonstrated rather than claimed
 
-1. **A cached LM call emits no token events at all.** Re-running the same note replayed
-   from DSPy's cache, so the run went `RUN_STARTED → STATE_SNAPSHOT → CUSTOM →
-   RUN_FINISHED` with not one `TEXT_MESSAGE_*`, and the token pane sat empty. The UI
-   looked broken; it wasn't. `make ui` sets `cache=False` for exactly this reason - a
-   streaming demo with caching on is self-defeating.
-2. **Token streaming is only visible when the output is long.** The triage's short
-   fields arrive from Bedrock in a single provider chunk, so all 10 deltas landed in the
-   same 10 ms - technically streamed, indistinguishable from not. A 3,215-character
-   generation gives 215 deltas spanning 2.69 s. Measured, not assumed:
+The component map in `web/app.js` is a closed set — `Card`, `Column`, `Row`, `Text`,
+`Divider`. A component the server names but the map does not hold can only become a
+label and a pin in the bin; it can never become behaviour. **Push an injected component
+through** replays the surface with a `Button` carrying an `OpenUrl` action and a
+`Script` spliced in, exactly as a prompt injection would, through the real renderer on
+the real code path. Result: two inert labels, two pins, and zero live links, buttons or
+scripts in the DOM.
 
-   | output | deltas | span |
-   |---|---|---|
-   | 4 short triage fields | 10 | 0.00 s |
-   | one long `summary` field | 41 | 0.69 s |
-   | a ~250-word essay | 215 | 2.69 s |
+The server validates too, with the same resolver the tests cover, so a surface the
+closed renderer could not draw never reaches the wire.
 
-   That is the concrete form of the advice further down: stream node *milestones*
-   unless the output is prose. The UI streams the long `summary` field because the short
-   ones have nothing to show.
-3. **Two fields concatenated into one run of text.** Each `(predictor, field)` is its
-   own AG-UI message, and the first version appended every delta to one string, so the
-   headline ran straight into the summary (`…CustomersCustomers in the EU…`). The pane
-   now keys on `messageId`. A bug you only see by looking at it.
+### `dspy.streamify` is single use, and that is a trap
 
-CI runs the same gate. `fail_under` is 95 rather than 100 deliberately: a gate at the
-exact current number makes one defensive line a build failure, and that pressure is
-what produces test-only seams. `demo.py` is omitted from the measurement — it only
-sequences calls into the measured modules and every step needs live Bedrock.
+The bug this page found, and the most useful thing in this section. A streamified
+module keeps per-run state in its `StreamListener`:
+
+| | deltas |
+|---|---|
+| one streamed callable, run 1 | 42 |
+| the same callable, run 2 | **0** |
+| the same callable, run 3, *different prompt* | **0** |
+| a fresh callable per run | 43, 44 |
+
+Build it once at application startup — the obvious thing to do, and what this repo did
+until now — and streaming works for exactly one request and then silently stops
+forever, with no error and no failed test. Both routes now build theirs per request,
+and `test_two_runs_in_one_process_both_stream_tokens` is the guard.
+
+### Streaming granularity is not constant
+
+The rail makes the cadence legible, and it varies per call. In the capture above the
+first tokens land at 00.96s and the last at 01.22s; other runs of the same prompt
+spread 41 deltas over 0.69s, and a ~250-word generation gives 215 deltas over 2.69s.
+Four short triage fields arrive in a single provider chunk — technically streamed,
+indistinguishable from not. That is why the page streams the long `summary` field:
+
+| output | deltas | span |
+|---|---|---|
+| 4 short triage fields | 10 | 0.00 s |
+| one long `summary` field | 41 | 0.69 s |
+| a ~250-word essay | 215 | 2.69 s |
+
+### A cached call emits no token events at all
+
+Found by dogfooding the earlier terminal UI, and it applies here. Re-running an
+identical note replays from DSPy's cache, so the run goes `RUN_STARTED →
+STATE_SNAPSHOT → CUSTOM → RUN_FINISHED` with not one `TEXT_MESSAGE_*`. The record pane
+sits empty and nothing is wrong. `serve()` sets `cache=False` for that reason — a
+streaming demo with caching on is self-defeating.
 
 ## Verified against real Bedrock
 
@@ -260,10 +278,8 @@ src/dspy_bedrock/
   graph.py       LangGraph with async DSPy nodes
   server.py      AG-UI endpoint (loopback only): / and /a2ui
   demo.py        end-to-end
-  ui/
-    a2ui_render.py  A2UI flat list -> tree; the renderer-agnostic half
-    agui_client.py  SSE -> decoded AG-UI events
-    app.py          the Textual UI   <- `make ui`
+  a2ui_render.py A2UI flat list -> tree, used to validate before the wire
+  web/           the console: index.html, app.css, app.js, self-hosted font
 examples/
   rlm_large_context.py       RLM: code narrows, sub-LLM judges
   flex_optimizable_code.py   Flex: the implementation is optimizable code
