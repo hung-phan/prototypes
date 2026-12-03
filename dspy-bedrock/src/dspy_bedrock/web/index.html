@@ -24,6 +24,7 @@
     <div><dt>run</dt><dd id="run-no">—</dd></div>
     <div><dt>elapsed</dt><dd id="elapsed">—</dd></div>
     <div><dt>frames</dt><dd id="frame-count">0</dd></div>
+    <div><dt>stream</dt><dd id="link" data-state="idle">idle</dd></div>
   </dl>
 
   <form class="loader" id="loader" autocomplete="off">
@@ -43,9 +44,7 @@
 
     <div class="rail" id="rail" tabindex="0" role="group"
          aria-label="AG-UI event frames. Drag or use arrow keys to scrub.">
-      <div class="perf perf-top" aria-hidden="true"></div>
       <ol class="strip" id="strip"></ol>
-      <div class="perf perf-bot" aria-hidden="true"></div>
     </div>
 
     <ol class="spent" id="spent" aria-label="previous runs, hung below the rail"></ol>

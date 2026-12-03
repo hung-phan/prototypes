@@ -1,0 +1,453 @@
+---
+name: dspy-bedrock Cutting Bench
+description: One ink on true black — a perforated orange select rail, cream windows punched through it, state written as a hand mark.
+colors:
+  sheet: "#0a0906"
+  sheet-lift: "#141109"
+  flag: "#e8541a"
+  flag-bright: "#ff6a2c"
+  flag-deep: "#b63d10"
+  flag-text: "#140600"
+  label: "#c75a22"
+  muted: "#a9825f"
+  muted-warm: "#b98560"
+  sheet-muted: "#9e8f76"
+  window: "#f1ece0"
+  window-ink: "#15120c"
+  window-ink-soft: "#5d5443"
+  on-window-muted: "#6b5a3f"
+  on-window-accent: "#a63d0d"
+  grease: "#f1ece0"
+  card-window: "#e7e0d0"
+typography:
+  display:
+    fontFamily: "Archivo Narrow, Helvetica Neue Condensed, sans-serif"
+    fontSize: "clamp(44px, 7vw, 88px)"
+    fontWeight: 700
+    lineHeight: 0.92
+    letterSpacing: "-0.03em"
+  body:
+    fontFamily: "Archivo Narrow, Helvetica Neue Condensed, sans-serif"
+    fontSize: "17px"
+    fontWeight: 400
+    lineHeight: 1.45
+    letterSpacing: "0.01em"
+    fontFeature: "tabular-nums"
+  label:
+    fontFamily: "Archivo Narrow, Helvetica Neue Condensed, sans-serif"
+    fontSize: "11px"
+    fontWeight: 400
+    lineHeight: 1.45
+    letterSpacing: "0.2em"
+rounded:
+  none: "0px"
+spacing:
+  hair: "1px"
+  gutter-narrow: "14px"
+  window-pad: "26px"
+  gutter: "28px"
+  pitch: "74px"
+  rail: "92px"
+components:
+  button-primary:
+    backgroundColor: "{colors.flag}"
+    textColor: "{colors.flag-text}"
+    typography: "{typography.label}"
+    rounded: "{rounded.none}"
+    padding: "9px 20px"
+  button-primary-hover:
+    backgroundColor: "{colors.flag-bright}"
+    textColor: "{colors.flag-text}"
+  button-primary-disabled:
+    backgroundColor: "{colors.flag-deep}"
+    textColor: "#2a1206"
+  button-on-flag:
+    backgroundColor: "{colors.sheet}"
+    textColor: "{colors.flag}"
+    typography: "{typography.label}"
+    rounded: "{rounded.none}"
+    padding: "9px 20px"
+  input-field:
+    backgroundColor: "{colors.sheet-lift}"
+    textColor: "{colors.window}"
+    typography: "{typography.body}"
+    rounded: "{rounded.none}"
+    padding: "8px 10px"
+  window:
+    backgroundColor: "{colors.window}"
+    textColor: "{colors.window-ink}"
+    rounded: "{rounded.none}"
+    padding: "0px"
+  frame:
+    backgroundColor: "transparent"
+    textColor: "{colors.flag-text}"
+    typography: "{typography.label}"
+    rounded: "{rounded.none}"
+    padding: "7px 8px 6px"
+    width: "{spacing.pitch}"
+  frame-punched:
+    backgroundColor: "{colors.sheet}"
+    textColor: "{colors.label}"
+  a2ui-card:
+    backgroundColor: "{colors.card-window}"
+    textColor: "{colors.window-ink}"
+    rounded: "{rounded.none}"
+    padding: "20px 22px"
+  a2ui-text-caption:
+    textColor: "{colors.on-window-muted}"
+    typography: "{typography.label}"
+  pin:
+    backgroundColor: "{colors.sheet-lift}"
+    textColor: "{colors.flag}"
+    rounded: "{rounded.none}"
+    padding: "9px 13px 10px"
+  grade-mark:
+    textColor: "{colors.flag}"
+    typography: "{typography.display}"
+    rounded: "{rounded.none}"
+    padding: "0 4px"
+  tick-label:
+    textColor: "{colors.flag}"
+    typography: "{typography.label}"
+    padding: "26px 28px 9px"
+  tag-leader:
+    textColor: "{colors.on-window-muted}"
+    typography: "{typography.label}"
+    padding: "0 0 0 30px"
+    width: "15ch"
+---
+
+# Design System: dspy-bedrock Cutting Bench
+
+## Overview
+
+**Creative North Star: "The Cutting Bench"**
+
+A run of the pipeline is a strip of film being cut, not a dashboard being read. The page
+is a black sheet with one orange perforated band laid across it at a fixed height, cream
+windows punched through, and pins hanging below. Every surface is either the sheet, the
+flag field, or a punched window; there is no third material, no panel chrome, and no
+container that exists only to hold something. The film grain over the whole page
+(`feTurbulence` at `baseFrequency 0.62`, four octaves, desaturated, 30% at `soft-light`)
+is the statement that this world is printed rather than rendered.
+
+The system runs on a single ink. Flag orange on true black, with cream as the only light
+surface — no second hue anywhere, no green for success, no red for error. The
+consequence is the system's central rule: **state is written as a mark, not as a colour.**
+A closed run carries a grease-pencil cross, a committed state carries a tape band, the
+live edge carries a folded flag, a refused cell is punched back to the black sheet.
+Severity is one display word with one strike per level. An agent adding a new state to
+this page invents a new mark; it does not reach for a new colour.
+
+Density is high and flat. Type runs at three sizes and three sizes only — a label size,
+a body size, and the single display mark — and rank is carried by cell count, weight and
+caps rather than by points. A window may span thirteen frame cells while its own heading
+stays at the hairline label size. That is the discipline that replaces a type ramp.
+
+**Key Characteristics:**
+- One ink: flag orange on true black; cream punched windows are the only light surfaces.
+- State is a mark (cross, tape, flag, punch), never a hue.
+- `--pitch` (74px) is the frame width *and* the layout's unit of rank.
+- Three type sizes: label (11px), body (17px), one display mark.
+- Zero radius, zero gradient fills, one condensed grotesk, self-hosted.
+- Printed, not rendered: full-page film grain, hand marks, hanging pins.
+
+## Colors
+
+One ink over one ground: a saturated flag orange on a near-black sheet, with a warm cream
+standing in for paper wherever running text has to be read.
+
+### Primary
+- **Flag Orange** (`{colors.flag}`): the ink. The rail's whole field, the bin's whole
+  ground, the wordmark, section ticks, the severity mark, the caret, the primary button,
+  focus rings and the selection highlight. It is allowed to hold roughly a third of any
+  screen as a field, which is the inverse of the usual accent discipline — the field is
+  the point.
+- **Hot Flag** (`{colors.flag-bright}`): button hover only. The one brighter step.
+- **Deep Flag** (`{colors.flag-deep}`): structural orange at hairline weight — the header
+  band's bottom rule, input borders, scrollbar thumbs, spent-run cells, pin insets, and
+  the disabled button ground. Where orange has to be a line rather than a field, it is
+  this tone.
+- **Flag Text** (`{colors.flag-text}`): the near-black that sits *on* orange — button
+  labels, frame text, bin copy.
+
+### Neutral
+- **Sheet Black** (`{colors.sheet}`): the page. Also the punch-through: a refused cell and
+  a refused-component label are the sheet showing again.
+- **Sheet Lift** (`{colors.sheet-lift}`): the only other dark tone — input wells and pin
+  bodies. One step, not a ramp.
+- **Window Cream** (`{colors.window}`): punched windows, the sheet dialog, and the default
+  body text colour on the sheet.
+- **Card Cream** (`{colors.card-window}`): the A2UI card inside a window, one shade down
+  so a card reads as a second cut rather than a bordered box.
+- **Grease** (`{colors.grease}`): the same cream as a window, but named apart because its
+  role is the hand mark — the strike, the tape band, the folded flag. Marks are drawn in
+  window material; that is why they read as physical.
+
+### Text tints
+These are split from the fill tones on purpose, one per ground, so contrast holds without
+tinting the fills. Collapsing them back into `flag` / `window` is the single most likely
+regression in this system.
+- **Label Orange** (`{colors.label}`): label-size orange on the black sheet (slate keys,
+  field labels, a punched frame's text).
+- **Muted Ember** (`{colors.muted}`): body and label copy on the black sheet.
+- **Warm Ember** (`{colors.muted-warm}`): the slightly lighter tint for the legend, spent
+  runs and the severity note, where label-size caps need more weight on black.
+- **Sheet Muted** (`{colors.sheet-muted}`): input placeholders only.
+- **Window Ink** (`{colors.window-ink}`): body text on cream.
+- **Window Ink Soft** (`{colors.window-ink-soft}`): the field name above each streamed
+  message, on cream.
+- **On-Window Muted** (`{colors.on-window-muted}`): label-size text on cream — dark ticks,
+  captions, leader lines, empty-state copy.
+- **On-Window Accent** (`{colors.on-window-accent}`): the darkened orange used when orange
+  must appear *on* cream. Flag orange itself is never set on a window.
+
+### Named Rules
+**The One Ink Rule.** There is exactly one hue. Orange on black, cream for reading. A new
+state, severity, status or category gets a mark, a weight or a cell count — never a second
+hue.
+
+**The Two Grounds Rule.** Every text tint belongs to one ground. Orange-family tints
+(`label`, `muted`, `muted-warm`, `sheet-muted`) are for the black sheet; the
+`on-window-*` and `window-ink-*` tints are for cream. Never move a tint across grounds to
+save a token: `flag` on cream fails, which is why `on-window-accent` exists.
+
+**The Punch-Through Rule.** A refusal is the sheet showing through — `background: sheet`,
+text in `label`. Refusal is never red and never dimmed.
+
+## Typography
+
+**Display Font:** Archivo Narrow (self-hosted, `fonts/archivo-narrow-latin.woff2` and
+`archivo-narrow-latin-ext.woff2`, variable weight 400–700, `font-display: swap`, with
+Helvetica Neue Condensed as the fallback)
+**Body Font:** the same face. There is one family on the page.
+**Label/Mono Font:** none. `pre` and `code` inherit the condensed grotesk and gain weight
+instead of a monospace face; numerals are `tabular-nums` globally, which is what keeps the
+elapsed clock and the frame offsets from jittering.
+
+**Character:** A condensed industrial grotesk used the way a cutting bench uses a marker —
+wide tracking and caps for anything that labels, tight caps for anything that ranks,
+normal case only for prose that is meant to be read.
+
+### Hierarchy
+- **Display** (700, `clamp(44px, 7vw, 88px)`, line-height 0.92, `-0.03em`, uppercase): the
+  severity mark, once per page. The only type above body size, and the only place negative
+  tracking appears.
+- **Body** (400, 17px, 1.45, `0.01em`): all running prose — the streamed record
+  (line-height 1.52, max 68ch), A2UI text (max 70ch), notes (34–66ch), the sheet dialog's
+  payload. Rises to 20px for the record and 23px for a lede under 900px, where the column
+  is narrower.
+- **Lede** (700, body size, uppercase, `0.02em`): the first body-variant A2UI text in a
+  card. It ranks by weight and caps at body size, not by points.
+- **Label** (400, 11px, `0.2em`, uppercase): section ticks, slate keys, field labels,
+  legend, leader lines, pin reasons, captions, the frame's time and kind. Tracking varies
+  by role between `0.02em` and `0.22em` — tighter where it has to fit a 74px cell, widest
+  on section ticks.
+- **Strong label** (700, 11px, `0.14em`, uppercase): buttons.
+
+### Named Rules
+**The Three Sizes Rule.** Label (11px), body (17px), and one display mark. Nothing else.
+This is the named translation of the world's "one size throughout": a page carrying both
+frame ticks and running prose cannot hold one literal size and stay readable, so the
+discipline moved to rank-by-cell-count.
+
+**The Rank-By-Cell-Count Rule.** Importance is expressed in frame cells, weight and caps.
+A window spans `calc(var(--pitch) * 13)`; a lede goes bold and uppercase at body size. Do
+not add a type step to make something feel bigger — give it more cells.
+
+## Layout
+
+The layout's unit is `--pitch` (74px), the width of one frame on the rail. It is used
+twice: as the frame's own width, and as the module against which every content column is
+measured. The record column is `minmax(0, calc(var(--pitch) * 13))` and the A2UI surface
+caps at `calc(var(--pitch) * 15)`. Sizes are stated in cells, never in arbitrary pixels or
+percentages.
+
+The page is a vertical stack of full-bleed bands, not a grid of cards: a header band
+(`auto 1fr minmax(320px, 42%)`, baseline-aligned to its bottom edge, closed by a hairline
+`flag-deep` rule), the rail block at a fixed `--rail-h` of 92px, the fold (record window +
+severity mark, `grid-template-columns: minmax(0, calc(pitch*13)) 1fr`, 34px gutter), the
+surface band, and the bin. Horizontal gutters are 28px throughout, 14–16px below 900px.
+Vertical rhythm comes from the tick-heading pattern — a label-size heading padded
+`26px 28px 9px` above whatever it names.
+
+The rail is a horizontally scrolling strip with `scroll-snap-type: x mandatory` and
+`scroll-snap-align: center` per frame, its own scrollbar hidden, drag-to-scrub plus arrow
+keys. Sprocket perforations are painted as repeating SVG background images on the strip
+itself, top and bottom, so they run the strip's full scrolled length instead of stopping
+at the viewport edge.
+
+**Adaptation (max-width: 900px).** The breakpoint drops frame *count*, never frame size:
+`--pitch` is untouched and the rail keeps its height, so a narrow screen simply shows
+fewer cells. The fold collapses to one column, the A2UI leader-line gutter (15ch, a third
+of a 414px measure) collapses so tags run inline under their component, gutters shrink to
+14–16px, and the record and lede gain a few points because the column narrowed.
+
+**Reduced motion.** `prefers-reduced-motion: reduce` removes the frame thread-in, the pin
+swing, the caret blink and the button transition, and sets the rail to `scroll-behavior:
+auto`. Everything the world needs to read survives as static marks.
+
+### Named Rules
+**The Pitch Rule.** `--pitch` is the layout module. Express a width as a multiple of it or
+as a `ch` measure; never as a bare percentage.
+
+**The Fewer-Cells Rule.** Narrow screens reduce how many cells are visible. They never
+shrink a cell, a mark or the rail.
+
+## Elevation & Depth
+
+Nothing on this page floats. Depth comes from the metaphor of material: a window is
+*punched through* the sheet, so its only edge is the cut itself — a 2px hard black lip
+below it plus a wide soft drop, and no border. Shadows exist to say "this was cut out of
+that", which is why they are always black on black and never carry the ink.
+
+### Shadow Vocabulary
+- **Cut edge** (`box-shadow: 0 2px 0 0 #00000066, 0 14px 30px -14px #000000aa`): the only
+  treatment a punched window gets. Replaces borders entirely.
+- **Inset hairline** (`box-shadow: inset 0 0 0 1px <tone>`): a card's or pin's own edge,
+  drawn inside so it reads as a crease rather than a frame.
+- **Hanging drop** (`box-shadow: 0 10px 22px -12px #000`): a pin, which hangs from a nail
+  and swings once on arrival.
+- **Sheet lift** (`box-shadow: 0 24px 60px -20px #000`): the frame dialog over its
+  `#000000c4` scrim.
+
+### Named Rules
+**The Cut-Edge Rule.** A light surface has no border; it has a cut. Use the cut-edge shadow
+pair and nothing else. No outlined cards, no 1px cream rules around a window.
+
+**The Black-Shadow Rule.** Shadows are black at low alpha. There is no coloured glow, no
+orange halo and no offset hard shadow used decoratively.
+
+## Shapes
+
+Every corner is square. `border-radius: 0` is set explicitly on buttons and inputs so a UA
+default cannot creep in, and the only curves in the system are literal objects: the 7px
+nail head on a pin (`border-radius: 50%`) and the 2px rounding on the sprocket holes in
+the strip's SVG.
+
+The recurring silhouettes are all cut-or-marked rather than drawn: the 74px frame cell with
+a `#00000055` hairline on its right edge; the punched window; the folded corner flag, built
+as a 15px transparent-left / cream-top border triangle; the tape band, a hard-stopped
+`linear-gradient` from 56% to 74% with no feathering; the grease cross, two 2px
+`border-top` rules rotated ±38°; the leader line, a 22px hairline with the label set 30px
+in. Borders when they exist are `--hair` (1px) and read as scored lines.
+
+## Components
+
+### Buttons
+- **Shape:** square (0 radius), no border.
+- **Primary:** flag orange ground, near-black label, label-size 700 caps at `0.14em`,
+  padding `9px 20px`. Used for the one real action per band.
+- **Hover / Focus:** ground lifts to hot flag over 0.18s on the world's ease
+  (`cubic-bezier(0.16, 1, 0.3, 1)`); focus takes the global 2px flag ring at 3px offset.
+- **Disabled:** deep flag ground with `#2a1206` text and `cursor: progress` while a run is
+  in flight — the button says "working", it does not disappear.
+- **On-flag inversion:** inside the bin (an orange ground), the same button inverts to a
+  sheet-black ground with orange text, hovering to sheet-lift. This is the only inversion
+  in the system and it exists because orange-on-orange has no contrast.
+
+### Inputs / Fields
+- **Style:** a punched well — `sheet-lift` ground, 1px `flag-deep` border, 0 radius, 8/10px
+  padding, body size, `font: inherit`. Its label sits above in label-size orange caps.
+- **Focus:** border goes to full flag and the focus ring tightens to a 1px offset so the
+  ring hugs the well.
+- **Placeholder:** `sheet-muted`, the only use of that tone.
+
+### Cards / Containers
+- **Windows** are the containers. Cream ground, window ink, no radius, no border, the
+  cut-edge shadow, 22–26px internal padding, content capped at 62–70ch.
+- **A2UI cards** sit inside a window on `card-window` cream with an inset hairline, padding
+  `20px 22px`, laid out as `minmax(0, 1fr) 15ch` so every child can hang a leader line in
+  the right-hand gutter.
+
+### Navigation
+There is no nav. The **select rail** is the only navigational surface: a flag-orange
+perforated band, 92px tall, of 74px frames, each a `<button>` carrying its elapsed offset
+in label size over its event kind in label-size 700 caps. Frames thread in from the right
+(`translateX(26px)` + fade, 0.5s). Hover is a `#00000026` darkening — not a colour change.
+Focus pulls the ring inside the cell (`outline-offset: -3px`). Clicking a frame opens the
+sheet dialog with that event's raw payload.
+
+### The Marks (signature component)
+The system's core vocabulary. Four marks, no hues, each a physical gesture, each with a
+legend swatch (`.mk-*`) drawn from the same geometry so the legend cannot drift from the
+thing it explains:
+- **Struck** (`.frame.struck`) — a grease cross, two 2px cream rules at ±38°, inset 12%/14%.
+  The run closed.
+- **Taped** (`.frame.taped`) — a hard-edged cream band across the lower third. State
+  committed.
+- **Flagged** (`.frame.flagged`) — a 15px folded cream corner, top-right. The live edge;
+  exactly one frame carries it at a time.
+- **Punched** (`.frame.punched`) — the cell knocked back to sheet black with `label` text.
+  Refused.
+
+### The Severity Mark (signature component)
+One display word in flag orange, `clamp(44px, 7vw, 88px)`, struck by hand as the level
+rises: `medium` and `high` add a 5px cream `border-top` rotated −3.2°, and `high` adds an
+inset cream wash at the baseline (`inset 0 -14px 0 0 #f1ece033`). Rank is stroke count, not
+hue. Unset, the word is an em dash in `label` orange.
+
+### Leader lines (signature component)
+Every A2UI node names itself in the card's right gutter: a 22px hairline rule, then the
+component type in 700 `#4a4234`, then its id, variant, child count and provenance, all at
+label size with `0.17em` tracking. Below 900px the gutter collapses and the leader runs
+inline. This is what makes the component tree read as data rather than decoration.
+
+### Pins (signature component)
+A refused component hangs in the bin: a `sheet-lift` body with a `flag-deep` inset
+hairline, a 7px orange nail head above it and a hairline string between, swinging once on
+arrival (`rotate(-11deg)` → settled, 1.5s, `transform-origin: 12px -14px`). The kind is
+body-size 700 orange caps; the reason is label-size muted caps. Inside the bin's orange
+ground the pin inverts to sheet black.
+
+### The Sheet Dialog
+A fixed `#000000c4` scrim with a centred cream panel, `min(760px, 100%)` wide, max 80vh,
+the sheet-lift shadow, no radius. Its heading is label-size on-window-muted caps; its
+payload is a `pre` that inherits the condensed face at body size with `white-space:
+pre-wrap`. `.sheet[hidden] { display: none }` is required because the panel's `display:
+grid` would otherwise defeat the `hidden` attribute.
+
+### Browser surfaces
+The system themes what the browser normally owns, so nothing arrives in default blue:
+`::selection` is flag on flag-text, `:focus-visible` is a 2px flag ring at 3px offset
+globally, scrollbars are `flag-deep` thumbs on the sheet with a flag hover and a 3px sheet
+border reading as a gap, and `font-variant-numeric: tabular-nums` is set on `body`.
+
+## Do's and Don'ts
+
+### Do:
+- **Do** express a new state as a mark — a cross, a band, a fold, a punch — in `grease`
+  cream, and add its matching `.mk-*` legend swatch in the same geometry.
+- **Do** size content columns in frame cells (`calc(var(--pitch) * N)`) or in `ch`.
+- **Do** pick the text tint by ground: `label` / `muted` / `muted-warm` on black,
+  `window-ink` / `window-ink-soft` / `on-window-muted` / `on-window-accent` on cream.
+- **Do** use `on-window-accent` when orange has to appear on a cream window.
+- **Do** give light surfaces the cut-edge shadow pair instead of a border.
+- **Do** keep type to label (11px), body (17px) and the one display mark; rank by weight,
+  caps and cell count.
+- **Do** keep `border-radius: 0` explicit on form controls.
+- **Do** invert a control to sheet black on orange ground, as the bin's probe button does.
+- **Do** set `font-variant-numeric: tabular-nums` on anything counting, and leave `pre` and
+  `code` in the condensed face with weight as their only distinction.
+- **Do** keep the A2UI component map a closed set. `RENDERABLE = {Card, Column, Row, Text,
+  Divider}` is a security boundary, not a styling convenience: anything outside it becomes
+  an inert label plus a pin in the bin, and the visual treatment of a refusal (punch-through
+  black, label orange, no widget chrome) is what makes the inertness visible. Adding a
+  component to that set is a security decision, and a component that carries an action or a
+  script never enters it.
+- **Do** keep every animation inside the `prefers-reduced-motion` block's reach.
+
+### Don't:
+- **Don't** introduce a second hue. No green, no red, no amber, no status palette.
+- **Don't** signal state with colour, opacity or a dot. Marks only.
+- **Don't** put flag orange text on a cream window, or a `window`-ground tint on black.
+- **Don't** add a type size, or scale something up to make it feel important — give it
+  more cells.
+- **Don't** border a window, or draw a rule in cream around a light surface.
+- **Don't** add a coloured shadow, glow or halo; shadows are black at low alpha.
+- **Don't** round a corner. The only curves are a nail head and a sprocket hole.
+- **Don't** shrink `--pitch`, the rail height, or a mark at a breakpoint; show fewer cells.
+- **Don't** render a server-named component by falling back to a generic widget, and don't
+  hide a refusal — the bin being visible and empty is a claim the page is making.
+- **Don't** add a second type family, a monospace face, or a web-font fetch; the two woff2
+  subsets are self-hosted and the repo has no build step.

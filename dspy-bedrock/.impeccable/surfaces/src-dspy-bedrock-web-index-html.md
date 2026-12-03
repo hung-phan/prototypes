@@ -13,8 +13,14 @@ makes the AG-UI event stream the physical spine of the layout: one perforated ra
 each event a punched frame on it, the rendered A2UI surface a white window cut into
 the strip. The stream is the structure, not a panel inside it.
 
-OWN-WORLD: one ink. Flag orange (coarse film grain) on true black; orange holds a
-third of any screen, as the rail's field and the bin's ground. Running copy and the
+OWN-WORLD: one ink. Flag orange (coarse film grain) on true black. TRANSLATION of the
+world's "orange holds a third of any screen", named rather than drifted into: orange
+holds three fields - the rail, the severity panel in the fold, and the bin - and
+measures 25% of the full page, 18% of the desktop first viewport and 19% of the mobile
+one. A literal third above the desktop fold is unreachable without tinting a punched
+window or admitting a second hue, and both are forbidden by this world's own rules: the
+windows are the only light surfaces and there is one ink. The fields are the commitment;
+the number is what those fields measure. Running copy and the
 A2UI surface sit ONLY in punched white windows, which are the page's only light
 surfaces. One condensed grotesk (Archivo Narrow, self-hosted). TRANSLATION of the
 world's "one size throughout", named rather than drifted into: three sizes only, a

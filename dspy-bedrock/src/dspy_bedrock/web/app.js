@@ -315,6 +315,13 @@ function paint(value) {
 
 /* ------------------------------------------------------------------ the run */
 
+function link(state) {
+  const cell = el("link");
+
+  cell.textContent = state;
+  cell.dataset.state = state;
+}
+
 function stopClock() {
   if (ticker) clearInterval(ticker);
 
@@ -364,6 +371,7 @@ async function thread(note) {
     "Empty, and that is the point: every component in the surface above came from the " +
     "closed set.";
 
+  link("open");
   stopClock();
   ticker = setInterval(() => {
     el("elapsed").textContent = at((performance.now() - started) / 1000) + "s";
@@ -449,6 +457,7 @@ function consume(event) {
 const pendingField = new Map();
 
 function fail(message) {
+  link("failed");
   dropCaret();
   el("record-empty").hidden = false;
   el("record-empty").textContent = message;
@@ -502,6 +511,9 @@ el("loader").addEventListener("submit", async (submit) => {
   } finally {
     dropCaret();
     stopClock();
+
+    if (el("link").dataset.state !== "failed") link("closed");
+
     button.disabled = false;
     button.textContent = "Thread it";
   }
