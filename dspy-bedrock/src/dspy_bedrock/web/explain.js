@@ -381,7 +381,7 @@ const PAGES = [
         wrap,
         "Two of those translations are the comparison worth having: the same DSPy "
           + "stream becomes AG-UI text messages on one route and A2UI components on "
-          + "another. Both sit on the same stream_module."
+          + "another. Both sit on the same runner.astream."
       );
 
       return wrap;

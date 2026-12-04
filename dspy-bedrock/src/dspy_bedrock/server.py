@@ -50,8 +50,9 @@ from dspy_bedrock.compose import (
 )
 from dspy_bedrock.graph import Draft, build_graph
 from dspy_bedrock.lm import compose_context
+from dspy_bedrock.runner import astream
 from dspy_bedrock.showcase import Scored, run_flex, run_rlm
-from dspy_bedrock.streaming import dspy_stream_to_agui, stream_module
+from dspy_bedrock.streaming import dspy_stream_to_agui
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -157,10 +158,9 @@ def build_app(
         encoder = EventEncoder(accept=request.headers.get("accept", ""))
 
         async def events() -> AsyncIterator[str]:
-            # a streamified module is SINGLE USE: its StreamListener keeps per-run state
-            # and a reused one yields zero deltas on every run after the first, whatever
-            # the prompt. Build it per request.
-            stream = stream_module(program, fields=[("", "answer")])(
+            stream = astream(
+                program,
+                fields=[("", "answer")],
                 question=_question_from(run_input),
                 history=_history_from(run_input, asks="question", answers="answer"),
             )
@@ -187,9 +187,10 @@ def build_app(
 
         async def events() -> AsyncIterator[str]:
             # summary is the long field, so it is the one where token streaming is
-            # visible; the short fields arrive in a single provider chunk. Built per
-            # request because a streamified module cannot be reused (see above).
-            stream = stream_module(triage, fields=[("", "headline"), ("", "summary")])(
+            # visible; the short fields arrive in a single provider chunk
+            stream = astream(
+                triage,
+                fields=[("", "headline"), ("", "summary")],
                 note=_question_from(run_input),
                 history=_history_from(run_input, asks="note", answers="summary"),
             )
@@ -259,8 +260,9 @@ def build_app(
 
             try:
                 with composing():
-                    # a streamified module is single use; build it per request
-                    stream = stream_module(composer, fields=list(STREAMED_FIELDS))(
+                    stream = astream(
+                        composer,
+                        fields=list(STREAMED_FIELDS),
                         request=asked,
                         history=_history_from(run_input, asks="request", answers="recap"),
                     )

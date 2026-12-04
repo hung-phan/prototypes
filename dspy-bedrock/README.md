@@ -160,7 +160,7 @@ itself and resolves A2UI's flat id-referencing component list into DOM.
 
 `POST /compose` is a **second, different translation of the same DSPy stream**. The
 other routes turn field tokens into AG-UI text messages; this one turns them into A2UI
-components. Both sit on `stream_module`, which is the point: the protocol carries either.
+components. Both sit on `runner.astream`, which is the point: the protocol carries either.
 
 The model streams `blocks` as JSON text, so a block is only safe to draw once its
 closing brace has arrived. `compose.complete_objects` scans the growing buffer for whole
@@ -298,8 +298,37 @@ state in its `StreamListener`:
 
 Build it once at application startup — the obvious thing to do — and streaming works
 for exactly one request and then silently stops forever, with no error and no failing
-test. Both routes build theirs per request, and
-`test_two_runs_in_one_process_both_stream_tokens` is the guard.
+test.
+
+`runner.astream` now makes that unreachable instead of asking every caller to remember
+it: it builds the listeners *inside* the call, so there is no reusable callable to
+share. Hoisting it back out fails
+`test_astream_stays_live_across_sequential_runs_of_one_program`, which was checked by
+doing exactly that.
+
+DSPy's own escape hatch is `StreamListener(allow_reuse=True)`, measured at 27, 27, 27
+deltas where the default gives 27, 0, 0. It buys only *sequential* reuse: partial text
+accumulates on the listener instance, so two concurrent requests through one listener
+interleave. A server wants per-call listeners, not reuse.
+
+### Nested streaming needs isolating in exactly one case
+
+`Predict._should_stream` streams a predictor only when some listener binds to it. So
+whenever `fields` names a field, DSPy itself already keeps a nested module's tokens out
+of the parent stream — the much-repeated advice to always reset the context is wrong for
+that case. With *no* listeners, every predictor streams and a nested call does leak:
+
+| parent stream | nested call | inner tokens in the parent |
+|---|---|---|
+| `fields` names a field | runs unstreamed | no |
+| no listeners | streams too | **yes** |
+| no listeners + `reset_streaming_context()` | runs unstreamed | no |
+
+No listeners is not a corner case: it is whole-program streaming, and any module whose
+`named_predictors()` is empty — `dspy.Flex` among them. `runner.reset_streaming_context()`
+wraps `dspy.context(send_stream=None, stream_listeners=[], callbacks=[])`, and exists as
+a wrapper rather than an alias because `dspy.context` has no `__aenter__`, so
+`async with` on it raises.
 
 ### Streaming granularity is not constant
 
@@ -494,6 +523,7 @@ src/dspy_bedrock/
   engine.py      boto3 Converse engine (complete + stream)
   sigv4.py       SigV4 transport for the native OpenAI provider
   streaming.py   DSPy stream -> AG-UI events   <- the architecture
+  runner.py      await or stream a program; nested-stream isolation
   graph.py       LangGraph with async DSPy nodes
   server.py      AG-UI endpoints (loopback only): /, /a2ui, /compose, /gallery, /graph
   demo.py        end-to-end

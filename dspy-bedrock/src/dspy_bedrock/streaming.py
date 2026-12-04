@@ -130,38 +130,3 @@ async def dspy_stream_to_agui(
         yield TextMessageEndEvent(message_id=message_id)
 
     yield RunFinishedEvent(thread_id=thread_id, run_id=run_id)
-
-
-def stream_module(
-    module: dspy.Module, fields: list[tuple[str, str]] | None = None
-) -> Callable[..., Any]:
-    """Prepare a module for streaming.
-
-    ``fields`` is a list of (predict_name, signature_field_name) to stream. Listeners
-    are built here, per call, because ``StreamListener`` accumulates partial text -
-    sharing one across concurrent requests interleaves two users' tokens.
-    """
-    # a listener has to bind to a real predictor; with none, dspy's resolution fails
-    # with an opaque "cannot unpack non-iterable NoneType". Stream the whole program
-    # instead of pretending to stream a field that has no predictor behind it.
-    has_predictors = bool(module.named_predictors())
-
-    listeners = (
-        [
-            dspy.streaming.StreamListener(
-                signature_field_name=field, predict_name=predict or None
-            )
-            for predict, field in (fields or [])
-        ]
-        if has_predictors
-        else []
-    )
-
-    return dspy.streamify(
-        module,
-        stream_listeners=listeners or None,
-        include_final_prediction_in_output_stream=True,
-        # modules here define aforward, so do not let streamify push them onto a
-        # worker thread via asyncify
-        is_async_program=hasattr(module, "aforward"),
-    )
