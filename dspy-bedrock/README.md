@@ -330,6 +330,41 @@ wraps `dspy.context(send_stream=None, stream_listeners=[], callbacks=[])`, and e
 a wrapper rather than an alias because `dspy.context` has no `__aenter__`, so
 `async with` on it raises.
 
+### The server is granian, and the loop is rsloop
+
+Two things had to be true at once, and each failed silently the first time.
+
+Granian resolves the worker's event loop *before* it imports the ASGI target, so
+registering rsloop in `asgi.py` leaves the worker serving on
+`asyncio._UnixSelectorEventLoop` - correct behaviour, wrong loop, no warning. The
+registration has to run at import of the worker's *main* module.
+
+That main module cannot be `__main__.py`. Granian spawns workers, and
+`multiprocessing.spawn._fixup_main_from_name` returns early for any name equal to or
+ending in `__main__`:
+
+```python
+if mod_name == "__main__" or mod_name.endswith(".__main__"):
+    return
+```
+
+So a package's `__main__.py` is never re-imported in the child, and the registration
+never reaches it. `python -m dspy_bedrock` looked right, started fine, served every
+route, and ran on stdlib asyncio. Renaming the entry to `console.py` fixes it, because
+any other module name is re-run as `__mp_main__`.
+
+Verified by reading `/proc/<worker>/maps` for the rsloop extension rather than by
+trusting the registry: absent under `python -m dspy_bedrock`, present under
+`python -m dspy_bedrock.console`. The explainer page reports the loop it is actually
+running on, read from `asyncio.get_running_loop()`, so it cannot claim one and serve
+another.
+
+Two notes on rsloop itself. Its loop implements the asyncio protocol structurally, so
+`isinstance(loop, asyncio.AbstractEventLoop)` is **False** - a duck-typed native type,
+not a subclass. And granian's own `--loop` accepts `asyncio|rloop|uvloop|winloop`;
+`rloop` is a different package by a different author, so rsloop arrives through
+`loops.register('auto')` instead.
+
 ### Streaming granularity is not constant
 
 The inspector groups repeats, so the `×N` pills show it directly. Four short triage
@@ -524,6 +559,8 @@ src/dspy_bedrock/
   sigv4.py       SigV4 transport for the native OpenAI provider
   streaming.py   DSPy stream -> AG-UI events   <- the architecture
   runner.py      await or stream a program; nested-stream isolation
+  console.py     the entry point: python -m dspy_bedrock.console
+  asgi.py        the app granian builds in each worker
   graph.py       LangGraph with async DSPy nodes
   server.py      AG-UI endpoints (loopback only): /, /a2ui, /compose, /gallery, /graph
   demo.py        end-to-end

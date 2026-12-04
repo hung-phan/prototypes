@@ -30,7 +30,7 @@ demo: ## end-to-end demo; needs .env and real Bedrock credentials
 	uv run python -m dspy_bedrock.demo
 
 web: ## the console at http://127.0.0.1:8000; needs .env and real Bedrock credentials
-	uv run --extra litellm python -c "from dspy_bedrock.server import serve; serve()"
+	uv run --extra litellm python -m dspy_bedrock.console
 
 clean:
 	rm -rf .pytest_cache .ruff_cache .coverage htmlcov

@@ -15,10 +15,11 @@ dependencies = [
     "gepa>=0.1.4",
     "ag-ui-protocol>=1.0.0",
     "fastapi>=0.165.0",
-    "uvicorn>=0.55.0",
     "httpx>=0.29.0",
     "a2ui-core>=0.8.0",
     "a2ui-agent-sdk>=0.13.0",
+    "granian>=2.8.10",
+    "rsloop>=0.1.70",
 ]
 
 [dependency-groups]
@@ -71,7 +72,13 @@ omit = ["src/dspy_bedrock/demo.py"]
 
 [tool.coverage.report]
 show_missing = true
-exclude_also = ["if TYPE_CHECKING:", "raise NotImplementedError"]
+exclude_also = [
+    "if TYPE_CHECKING:",
+    "raise NotImplementedError",
+    # the console entry guard: it only calls serve(), and starting a real server
+    # is not something the suite should do
+    'if __name__ == "__main__":',
+]
 # The one gap is `_block_to_component`'s match falling through to exit, which cannot
 # happen: the match is exhaustive over the Block union. The gate sits below 100 so an
 # unreachable branch is not a build failure.
