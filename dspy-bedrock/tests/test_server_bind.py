@@ -58,26 +58,48 @@ def test_serve_refuses_before_importing_or_configuring_anything(monkeypatch):
     assert started == []
 
 
-def test_serve_starts_uvicorn_on_an_accepted_host(monkeypatch):
-    calls = {}
+def test_serve_starts_granian_on_an_accepted_host(monkeypatch):
+    """serve() must hand granian the loopback address it was given, and no app object:
+    workers are spawned, so the app is named and built in the worker."""
+    built = {}
 
-    def fake_run(app, host, port):
-        calls.update(host=host, port=port, app=app)
+    class FakeGranian:
+        def __init__(self, target, **options):
+            built.update(target=target, **options)
 
-    monkeypatch.setattr("uvicorn.run", fake_run)
-    # serve() configures the LM before binding, so the real one must be stubbed or the
-    # test needs AWS settings. Deleting the keys too keeps it from passing on a machine
-    # that happens to have a .env, which is how this went green locally and red on CI.
-    monkeypatch.setattr("dspy_bedrock.lm.configure_litellm", lambda **_: None)
+        def serve(self):
+            built["served"] = True
 
+    monkeypatch.setattr("granian.Granian", FakeGranian)
+    # a machine with a .env must not let this pass by configuring a real LM
     for key in ("AWS_PROFILE", "AWS_REGION"):
         monkeypatch.delenv(key, raising=False)
 
     serve(host="127.0.0.1", port=9999)
 
-    assert calls["host"] == "127.0.0.1"
-    assert calls["port"] == 9999
-    assert calls["app"] is not None
+    assert built["address"] == "127.0.0.1"
+    assert built["port"] == 9999
+    assert built["target"] == "dspy_bedrock.asgi:app"
+    assert built["interface"] == "asgi"
+    assert built["factory"] is True
+    assert built["served"] is True
+
+
+def test_serve_does_not_build_the_app_in_the_parent(monkeypatch):
+    """Granian spawns workers, so an app built here would be thrown away - and
+    configuring the LM here would leave the worker's own import unconfigured."""
+    touched = []
+    monkeypatch.setattr(server, "build_app", lambda *a, **k: touched.append("build_app"))
+    monkeypatch.setattr(
+        "dspy_bedrock.lm.configure_litellm", lambda **_: touched.append("configure")
+    )
+    monkeypatch.setattr(
+        "granian.Granian", lambda *a, **k: type("S", (), {"serve": lambda s: None})()
+    )
+
+    serve(host="127.0.0.1", port=9999)
+
+    assert touched == []
 
 
 def test_the_last_user_message_wins():
@@ -114,3 +136,18 @@ def test_an_object_with_no_role_is_skipped_rather_than_crashing():
     object.__setattr__(run, "messages", [object(), *run.messages])
 
     assert _question_from(run) == "kept"
+
+
+def test_the_worker_factory_configures_the_lm_itself(monkeypatch):
+    """asgi.app runs in the spawned worker, where nothing serve() did survives, so it
+    has to configure the LM on its own rather than inherit it."""
+    from dspy_bedrock import asgi
+
+    configured = []
+    # asgi binds the name at import, so the patch target is asgi's own reference
+    monkeypatch.setattr(asgi, "configure_litellm", lambda **k: configured.append(k))
+
+    built = asgi.app()
+
+    assert configured == [{"cache": False}], "the worker must disable the LM cache"
+    assert built.routes, "no routes on the built app"

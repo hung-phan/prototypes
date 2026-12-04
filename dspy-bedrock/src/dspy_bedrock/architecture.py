@@ -11,7 +11,10 @@ A test asserts these against the same sources, which is cheap but not the point.
 point is that a wrong number is now impossible rather than merely caught.
 """
 
+import asyncio
 from typing import Any, get_args
+
+import granian
 
 from dspy_bedrock.a2ui_render import RENDERABLE
 from dspy_bedrock.compose import (
@@ -119,12 +122,23 @@ def _block_kinds() -> list[str]:
     return [get_args(member.model_fields["kind"].annotation)[0] for member in members]
 
 
+def _runtime() -> dict[str, str]:
+    """Read off the running process, so the page cannot claim a stack it is not on."""
+    try:
+        loop = type(asyncio.get_running_loop()).__module__.split(".")[0]
+    except RuntimeError:
+        loop = "none running"
+
+    return {"server": f"granian {granian.__version__}", "loop": loop}
+
+
 def describe() -> dict[str, Any]:
     """The facts the explainer page renders. Read, never written by hand."""
     kinds = _block_kinds()
     drawable = sorted(RENDERABLE)
 
     return {
+        "runtime": _runtime(),
         "models": {
             "main": MODEL_ID,
             "sub": SUB_MODEL_ID,

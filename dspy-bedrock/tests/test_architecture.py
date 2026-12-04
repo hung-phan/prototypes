@@ -191,7 +191,14 @@ async def test_the_architecture_endpoint_serves_the_same_facts():
         response = await client.get("/architecture")
 
     assert response.status_code == 200
-    assert response.json() == FACTS
+
+    served = response.json()
+
+    # runtime.loop is read from the loop actually running, so it differs between a
+    # request and the module-level FACTS captured without one; everything else must match
+    assert served["runtime"]["loop"] == "asyncio"
+    assert served.pop("runtime")["server"] == FACTS["runtime"]["server"]
+    assert served == {k: v for k, v in FACTS.items() if k != "runtime"}
 
 
 def test_the_explainer_script_is_served_beside_the_page():
@@ -208,3 +215,16 @@ def test_the_explainer_reads_its_facts_rather_than_hardcoding_a_count():
     for number in (str(len(RENDERABLE)), str(len(FUNCTIONS)), str(len(_block_kinds()))):
         assert f"({number})" not in source
         assert f"'{number}'" not in source
+
+
+def test_the_runtime_facts_name_granian():
+    facts = describe()["runtime"]
+
+    assert facts["server"].startswith("granian ")
+    assert facts["loop"] == "none running", "no loop in a sync test"
+
+
+async def test_the_runtime_loop_is_read_from_the_running_loop():
+    """It reports the loop actually running, so the page cannot claim rsloop while
+    serving on something else - which is exactly how this went wrong twice."""
+    assert describe()["runtime"]["loop"] == "asyncio"

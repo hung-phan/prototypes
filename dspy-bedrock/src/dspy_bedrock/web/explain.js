@@ -294,6 +294,26 @@ const PAGES = [
           + "specs rather than giving them a dedicated type."
       );
 
+      subhead(wrap, "What it runs on");
+      table(
+        wrap,
+        ["piece", "what", "why"],
+        [
+          [
+            "server",
+            data.runtime.server,
+            "spawns its workers, so the app is built in the worker, not handed to it",
+          ],
+          [
+            "event loop",
+            data.runtime.loop,
+            "registered in the console entry module: granian builds the loop before it "
+              + "imports the app, and a package __main__ is never re-imported in a "
+              + "spawned worker",
+          ],
+        ]
+      );
+
       subhead(wrap, "Which model does what");
       table(
         wrap,

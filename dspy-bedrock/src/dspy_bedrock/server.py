@@ -484,19 +484,26 @@ def _is_loopback(host: str) -> bool:
 
 
 def serve(host: str = DEFAULT_HOST, port: int = DEFAULT_PORT) -> None:
-    import uvicorn
+    """Serve the console on granian. Run it as ``python -m dspy_bedrock``.
 
+    The target is named rather than passed as an object because granian spawns its
+    workers, so the app is built in the worker by ``asgi.app``.
+    """
     if not _is_loopback(host):
         raise ValueError(
             f"refusing to bind {host!r}: this endpoint has no authentication, so it "
             f"stays on loopback. Use an SSH local port-forward to reach it remotely."
         )
 
-    from dspy_bedrock.lm import configure_litellm
-
-    # cache=False or a repeated note replays from cache, which emits no token deltas at
-    # all and leaves the console's record pane empty with nothing actually wrong
-    configure_litellm(cache=False)
+    from granian import Granian
+    from granian.constants import Interfaces
 
     print(f"console on http://{host}:{port}")
-    uvicorn.run(build_app(), host=host, port=port)
+    Granian(
+        "dspy_bedrock.asgi:app",
+        address=host,
+        port=port,
+        interface=Interfaces.ASGI,
+        factory=True,
+        workers=1,
+    ).serve()
