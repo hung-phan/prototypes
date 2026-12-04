@@ -20,7 +20,8 @@ from ag_ui.core import (
 )
 
 from dspy_bedrock.graph import Draft
-from dspy_bedrock.streaming import dspy_stream_to_agui, stream_module
+from dspy_bedrock.runner import astream
+from dspy_bedrock.streaming import dspy_stream_to_agui
 
 litellm = pytest.importorskip(
     "litellm", reason="litellm route needs `uv sync --extra litellm`"
@@ -65,11 +66,14 @@ async def test_the_agui_architecture_streams_over_the_litellm_route():
     with dspy.context(
         lm=litellm_lm(), adapter=dspy.ChatAdapter(use_json_adapter_fallback=False)
     ):
-        streamed = stream_module(dspy.Predict(Draft), fields=[("", "answer")])
         events = [
             event
             async for event in dspy_stream_to_agui(
-                streamed(question="why pool?"), thread_id="t", run_id="r"
+                astream(
+                    dspy.Predict(Draft), fields=[("", "answer")], question="why pool?"
+                ),
+                thread_id="t",
+                run_id="r",
             )
         ]
 

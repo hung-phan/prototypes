@@ -311,7 +311,7 @@ async def compose_events(reply: str = COMPOSED_REPLY) -> list[dict]:
     """Drive the real Composer through the real streaming path, on a mock LM.
 
     ``compose=Composer()`` is injected so the route keeps the ambient LM: the point is
-    to exercise `stream_module` and `stream_fragments` for real, not to stub them out.
+    to exercise `runner.astream` and `stream_fragments` for real, not to stub them out.
     """
     from dspy_bedrock.compose import Composer
 

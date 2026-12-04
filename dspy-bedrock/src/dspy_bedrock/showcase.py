@@ -16,9 +16,8 @@ Two DSPy 3.5 facts shape the code here:
   fallback on works but costs two calls (the failed parse, then the retry); naming
   ``JSONAdapter`` directly costs one. Measured: 7.7s against 12.4s.
 * **Flex has no ``aforward``.** RLM does, so its two sides run concurrently under
-  ``asyncio.gather``. Flex is sync only, so its footers go through
-  ``asyncio.to_thread`` - which is the honest way to keep a sync module off the event
-  loop rather than pretending it is async.
+  ``asyncio.gather``. Flex is sync only, so ``runner.arun`` routes it through
+  ``dspy.asyncify`` onto a worker thread rather than pretending it is async.
 
 The surfaces here are built by *this code*, not by a model. That is the same path the
 triage demo uses, and the point of putting RLM and Flex on it: the thing under
@@ -45,6 +44,7 @@ from dspy_bedrock.compose import (
     Split,
 )
 from dspy_bedrock.config import SUB_MODEL_ID, Settings
+from dspy_bedrock.runner import arun
 from dspy_bedrock.scenarios import (
     FOOTERS,
     QUESTION,
@@ -249,9 +249,7 @@ async def run_flex(
             "currency": detect_currency(line),
         }
 
-        # Flex has no aforward in 3.5, so it goes to a thread rather than blocking the
-        # event loop or being dressed up as async
-        prediction = await asyncio.to_thread(program, footer=footer)
+        prediction = await arun(program, footer=footer)
 
         return line, {
             "expected": expected,
