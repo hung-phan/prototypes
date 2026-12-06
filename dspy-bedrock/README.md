@@ -74,7 +74,7 @@ one does not, the server happily validates a surface the client then refuses, an
 refusal looks like a bug in the model. Both tests were confirmed to fail when the sets
 are deliberately diverged, because a drift test that cannot fail is decoration.
 
-### The eight demos
+### The nine demos
 
 Each is a different path through the stack and a thread you can keep talking to:
 
@@ -88,6 +88,7 @@ Each is a different path through the stack and a thread you can keep talking to:
 | Prompt injection | `POST /a2ui` | the same run with four hostile components spliced in, and what survives |
 | Streaming answer | `POST /` | One `dspy.Predict`, tokens as they are generated |
 | LangGraph: draft then critique | `POST /graph` | Two async DSPy nodes, **each streaming its own field** |
+| dspy.GEPA, optimizing live | `POST /train` | One real compile, **progress while it runs** |
 
 Three comparisons are the point of having eight. **Model-composed** beside **Incident
 triage** is the generative-UI tradeoff: the fixed layout cannot surprise you and cannot
@@ -635,6 +636,32 @@ roughly this event model. It is worth stating because none of it is DSPy-specifi
 
 New in 3.5: `StreamResponse.is_last_chunk`, so message boundaries come from the
 producer instead of being inferred.
+
+### Training is watchable, and usually buys nothing
+
+`POST /train` runs one real `dspy.GEPA` compile on a pinned 12-call budget and scores a
+held-out valset before and after. The interesting part is not the optimizer, it is the
+plumbing: **GEPA drives `forward` synchronously on its own worker threads**, so there is
+no async hook to stream from. The metric is the only thing GEPA calls per evaluation, so
+it is wrapped, and each call is handed back to the request's loop with
+`loop.call_soon_threadsafe`. Nothing else is allowed to touch that queue from a thread.
+
+Measured on a real run: 22.9s end to end, first progress line at 2.5s, all twelve metric
+calls arriving as they happened, and `0.75 -> 0.75`. That last number is the point. A
+twelve-call budget almost never moves the score - GEPA's own `auto="light"` resolves to
+**754** metric calls for this program - so the surface says "the score did not move on
+this budget" rather than dressing a flat result as a win. A demo that only looks good
+when it wins is a demo that will lie to you.
+
+Progress arrives as text deltas rather than a bespoke event type, because the client
+already renders those; the alternative was a new custom event plus a new client branch
+to show the same thing.
+
+Two things the tests pin that an LM cannot: the metric wrapper keeps GEPA's five
+positional parameters (GEPA type-checks them, so it cannot become a `*args`
+passthrough), and the counter counts every call when 200 of them arrive from eight
+threads at once. The suite runs a real compile over the fake Converse engine in about
+three seconds, so the default path is covered without spending anything.
 
 ### Tokens can ride the orchestrator instead of the module
 

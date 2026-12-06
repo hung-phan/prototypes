@@ -10,20 +10,14 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from examples.gepa_async import (
-    VALSET,
-    AsyncTriage,
-    IncidentTriage,
-    SyncPriority,
-    Triage,
-    run,
-    triage_metric,
-)
+from examples.gepa_async import run
 
 from dspy_bedrock.engine import (
     AsyncBedrockConverseEngine,
     BedrockConverseEngine,
 )
+from dspy_bedrock.scenarios import VALSET, Triage, triage_metric
+from dspy_bedrock.training import AsyncTriage, IncidentTriage, SyncPriority
 
 requires_bedrock = pytest.mark.skipif(
     not os.environ.get("RUN_BEDROCK_TESTS"),

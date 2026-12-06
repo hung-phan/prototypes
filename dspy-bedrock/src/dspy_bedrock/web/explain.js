@@ -333,7 +333,7 @@ const PAGES = [
         ]
       );
 
-      subhead(wrap, "The eight demos");
+      subhead(wrap, `The ${data.routes.length} demo routes`);
       table(
         wrap,
         ["route", "demo", "what it shows"],

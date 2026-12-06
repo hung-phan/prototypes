@@ -216,6 +216,11 @@ def test_the_explainer_reads_its_facts_rather_than_hardcoding_a_count():
         assert f"({number})" not in source
         assert f"'{number}'" not in source
 
+    # a spelled-out count drifts exactly as silently as a numeral, and the numeral
+    # check missed one for three pull requests
+    for word in ("five", "six", "seven", "eight", "nine", "ten"):
+        assert f"The {word} " not in source, f"hardcoded count: {word}"
+
 
 def test_the_runtime_facts_name_granian():
     facts = describe()["runtime"]

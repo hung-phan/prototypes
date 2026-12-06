@@ -55,6 +55,11 @@ GEPA on Bedrock spends real money, roughly ``max_metric_calls`` program runs plu
 reflection call per step. ``auto="light"`` is not small: for this program (2 predictors,
 4-example valset) ``GEPA.auto_budget`` resolves it to 754 metric calls. This example
 pins ``max_metric_calls=30`` so a demo run is a handful of dollars at most.
+
+
+The program, the metric and the datasets live in ``dspy_bedrock.training`` and
+``dspy_bedrock.scenarios`` so the ``/train`` route in the console optimizes the same
+program this file documents.
 """
 
 import asyncio
@@ -65,164 +70,14 @@ import dspy
 
 from dspy_bedrock.config import ConfigError, Settings, load
 from dspy_bedrock.lm import bedrock_lm, configure
-
-LEVELS = ("low", "medium", "high")
-PRIORITY_FOR = {"low": 3, "medium": 2, "high": 1}
-RUBRIC = (
-    "The rule is: high means customers cannot complete something right now; "
-    "medium means degraded, delayed or staff-only; low means cosmetic."
+from dspy_bedrock.scenarios import TRAINSET, VALSET, triage_metric
+from dspy_bedrock.training import (
+    TRAIN_BUDGET,
+    AsyncTriage,
+    IncidentTriage,
+    SyncPriority,
+    score,
 )
-
-
-class Triage(dspy.Signature):
-    """Assign a severity to an incident note."""
-
-    note: str = dspy.InputField()
-    severity: str = dspy.OutputField(desc="one of: low, medium, high")
-
-
-class Rank(dspy.Signature):
-    """Turn a severity into an on-call priority number."""
-
-    note: str = dspy.InputField()
-    severity: str = dspy.InputField()
-    priority: int = dspy.OutputField(desc="1 is most urgent, 3 is least")
-
-
-class AsyncTriage(dspy.Module):
-    """Shape 1: a real ``aforward``, awaiting ``Predict.acall`` down to the async
-    engine. ``forward`` stays because GEPA only ever calls that one."""
-
-    def __init__(self):
-        self.classify = dspy.Predict(Triage)
-
-    def forward(self, note: str):
-        return self.classify(note=note)
-
-    async def aforward(self, note: str):
-        return await self.classify.acall(note=note)
-
-
-class SyncPriority(dspy.Module):
-    """Shape 2: sync-only logic, awaitable through the native bridge."""
-
-    def __init__(self):
-        self.rank = dspy.Predict(Rank)
-
-    def forward(self, note: str, severity: str):
-        return self.rank(note=note, severity=severity)
-
-    async def aforward(self, *args, **kwargs):
-        # asyncify(self), not asyncify(self.forward): the worker thread then goes
-        # through __call__, which is what installs callbacks and usage tracking.
-        return await dspy.asyncify(self)(*args, **kwargs)
-
-
-class IncidentTriage(dspy.Module):
-    def __init__(self):
-        self.triage = AsyncTriage()
-        self.priority = SyncPriority()
-
-    def forward(self, note: str):
-        severity = self.triage(note=note).severity
-
-        return dspy.Prediction(
-            severity=severity,
-            priority=self.priority(note=note, severity=severity).priority,
-        )
-
-    async def aforward(self, note: str):
-        severity = (await self.triage.acall(note=note)).severity
-        ranked = await self.priority.acall(note=note, severity=severity)
-
-        return dspy.Prediction(severity=severity, priority=ranked.priority)
-
-
-def triage_metric(gold, pred, trace=None, pred_name=None, pred_trace=None):
-    """Half the score for severity, half for a consistent priority, and feedback that
-    names the gold label and restates the rubric so reflection has something to use."""
-    severity = str(getattr(pred, "severity", "") or "").strip().lower()
-    priority = getattr(pred, "priority", None)
-    score = 0.0
-    notes = []
-
-    if severity not in LEVELS:
-        notes.append(
-            f"Severity {severity!r} is unusable: it must be exactly one of "
-            f"{', '.join(LEVELS)} - one lowercase word, no punctuation or explanation, "
-            f"because the next step keys off this string. Expected {gold.severity!r}."
-        )
-    elif severity != gold.severity:
-        notes.append(
-            f"Severity {severity!r} is wrong; the correct label is "
-            f"{gold.severity!r}. {RUBRIC}"
-        )
-    else:
-        score += 0.5
-        notes.append(f"Severity {severity!r} is correct.")
-
-    wanted = PRIORITY_FOR[gold.severity]
-
-    if isinstance(priority, bool) or not isinstance(priority, int):
-        notes.append(
-            f"Priority {priority!r} is not an integer. Return the digit alone. The "
-            f"mapping is fixed: {PRIORITY_FOR}, so this note needed {wanted}."
-        )
-    elif priority != wanted:
-        notes.append(
-            f"Priority {priority} does not match the required mapping "
-            f"{PRIORITY_FOR}; for severity {gold.severity!r} it must be {wanted}."
-        )
-    else:
-        score += 0.5
-        notes.append(f"Priority {priority} matches severity {gold.severity!r}.")
-
-    return dspy.Prediction(score=score, feedback=" ".join(notes))
-
-
-def _example(note: str, severity: str) -> dspy.Example:
-    return dspy.Example(
-        note=note, severity=severity, priority=PRIORITY_FOR[severity]
-    ).with_inputs("note")
-
-
-TRAINSET = [
-    _example("Checkout returns HTTP 500 for every customer in eu-west-1.", "high"),
-    _example("Order confirmation emails have been queued 40 minutes, none sent.", "high"),
-    _example(
-        "The nightly revenue report landed four hours late; nobody saw stale data.",
-        "medium",
-    ),
-    _example(
-        "Internal admin search takes 12 seconds; only staff are affected.", "medium"
-    ),
-    _example("The marketing site footer still shows last year's copyright.", "low"),
-]
-
-VALSET = [
-    _example("Image uploads fail for all mobile users with a 413 error.", "high"),
-    _example(
-        "Search autocomplete is 2s slower than usual but still returns results.", "medium"
-    ),
-    _example("A tooltip on the settings page has a missing translation string.", "low"),
-    _example(
-        "Billing exports to the finance bucket stopped overnight; no customer impact.",
-        "medium",
-    ),
-]
-
-
-async def score(program: dspy.Module, examples: list[dspy.Example]) -> float:
-    """Scores the valset concurrently through ``acall``. GEPA cannot do this - it
-    scores through ``forward`` on a thread pool - but your serving path can."""
-    predictions = await asyncio.gather(
-        *(program.acall(**example.inputs()) for example in examples)
-    )
-
-    return sum(
-        triage_metric(gold, pred, None, None, None).score
-        for gold, pred in zip(examples, predictions, strict=True)
-    ) / len(examples)
 
 
 async def run(settings: Settings) -> None:
@@ -247,7 +102,7 @@ async def run(settings: Settings) -> None:
     before = await score(program, VALSET)
     # A stronger reflection model proposes better instructions and is called once per
     # step, so it is a small share of the bill; the student runs ~30 times. Falls back
-    # to BEDROCK_MODEL_ID when BEDROCK_SUB_MODEL_ID is unset.
+    # to the main model id when the sub model is unset.
     reflection_lm = bedrock_lm(
         settings, model_id=settings.sub_model_id, temperature=1.0, max_tokens=4096
     )
@@ -256,9 +111,7 @@ async def run(settings: Settings) -> None:
         # protocol adds an optional sixth, program_trace, that GEPA passes only to
         # metrics declaring it.
         metric=triage_metric,  # ty: ignore[invalid-argument-type]
-        # shortcut: 30 metric calls is a demo budget, not a real optimization run;
-        # raise it (or switch to auto="light") once the task and metric are settled.
-        max_metric_calls=30,
+        max_metric_calls=TRAIN_BUDGET,
         reflection_lm=reflection_lm,
         reflection_minibatch_size=3,
         # code_proposer= would optimize dspy.Flex submodules; this program has none.

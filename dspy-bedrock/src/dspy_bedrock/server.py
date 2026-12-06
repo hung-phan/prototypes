@@ -53,6 +53,7 @@ from dspy_bedrock.lm import compose_context
 from dspy_bedrock.runner import astream
 from dspy_bedrock.showcase import Scored, run_flex, run_rlm
 from dspy_bedrock.streaming import dspy_stream_to_agui
+from dspy_bedrock.training import stream_training
 
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 8000
@@ -140,6 +141,7 @@ def build_app(
     compose: dspy.Module | None = None,
     rlm: Callable[[], Awaitable[Scored]] | None = None,
     flex: Callable[[], Awaitable[Scored]] | None = None,
+    train: Callable[[], AsyncIterator[tuple[str, Any]]] | None = None,
 ) -> FastAPI:
     """``module``, ``graph`` and ``compose`` are injectable so tests can drive the
     endpoints without Bedrock, and so one fake LM does not have to answer several
@@ -343,6 +345,77 @@ def build_app(
         """dspy.Flex against a hand-written Python rule, on the same footers."""
         return _scored_route(request, flex or run_flex, "flex")
 
+    @app.post("/train")
+    async def run_training(run_input: RunAgentInput, request: Request):
+        """One GEPA compile, with its progress visible while it runs.
+
+        Progress arrives as text deltas rather than a bespoke event: the optimizer
+        spends minutes, and a pane that shows nothing until it finishes is the failure
+        this console exists to avoid.
+        """
+        encoder = EventEncoder(accept=request.headers.get("accept", ""))
+
+        async def events() -> AsyncIterator[str]:
+            thread_id = run_input.thread_id or str(uuid.uuid4())
+            run_id = run_input.run_id or str(uuid.uuid4())
+            message_id = str(uuid.uuid4())
+
+            yield encoder.encode(
+                RunStartedEvent(
+                    thread_id=thread_id, run_id=run_id, protocol_version="0.0.1"
+                )
+            )
+            yield encoder.encode(
+                TextMessageStartEvent(
+                    message_id=message_id,
+                    role="assistant",
+                    metadata={"predict_name": "gepa", "field": "progress"},
+                )
+            )
+
+            scored: Scored | None = None
+
+            try:
+                steps = train() if train is not None else stream_training()
+
+                async for kind, payload in steps:
+                    if kind == "result":
+                        scored = payload
+
+                        continue
+
+                    yield encoder.encode(
+                        TextMessageContentEvent(
+                            message_id=message_id, delta=_progress_line(payload)
+                        )
+                    )
+
+                scored = _require_result(scored)
+
+                surface_event = surface_to_agui(
+                    blocks_to_surface(
+                        SimpleNamespace(blocks=scored.blocks, severity="", source=""),
+                        surface_id="train",
+                    ),
+                    predictor="train",
+                    provenance={},
+                )
+                Surface.from_event_value(surface_event.value)
+            except Exception as error:
+                yield encoder.encode(TextMessageEndEvent(message_id=message_id))
+                yield encoder.encode(
+                    RunErrorEvent(message=str(error), code=type(error).__name__)
+                )
+
+                return
+
+            yield encoder.encode(TextMessageEndEvent(message_id=message_id))
+            yield encoder.encode(StateSnapshotEvent(snapshot=scored.verdict))
+            yield encoder.encode(surface_event)
+            yield encoder.encode(RunFinishedEvent(thread_id=thread_id, run_id=run_id))
+
+        return StreamingResponse(events(), media_type=encoder.get_content_type())
+
     @app.post("/graph")
     async def run_graph(run_input: RunAgentInput, request: Request):
         """The LangGraph demo: two async DSPy nodes in sequence, draft then critique.
@@ -489,6 +562,22 @@ def _scored_route(
         yield encoder.encode(RunFinishedEvent(thread_id=thread_id, run_id=run_id))
 
     return StreamingResponse(events(), media_type=encoder.get_content_type())
+
+
+def _require_result(scored: Scored | None) -> Scored:
+    """A stream that ends without a result is a bug, not an empty run."""
+    if scored is None:
+        raise RuntimeError("the optimizer produced no result")
+
+    return scored
+
+
+def _progress_line(payload: dict[str, Any]) -> str:
+    """One readable line per optimizer step; the client renders pre-wrap."""
+    if payload.get("phase") == "baseline":
+        return f"baseline valset score {payload.get('score', 0.0):.2f}\n"
+
+    return f"evaluated {payload.get('done')} of {payload.get('budget')}\n"
 
 
 def _is_loopback(host: str) -> bool:
