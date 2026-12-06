@@ -114,6 +114,20 @@ const DEMOS = [
     surface: true,
   },
   {
+    id: "train",
+    path: "train",
+    name: "dspy.GEPA, optimizing live",
+    hint: "a real compile, progress while it runs — minutes, and real spend",
+    blurb:
+      "One dspy.GEPA compile on a pinned 12-call budget, scored on a held-out valset "
+      + "before and after. GEPA drives forward synchronously on its own threads, so "
+      + "each metric call is handed back to the event loop to reach you as a line. "
+      + "A small budget usually buys nothing; the surface says so when it does not.",
+    placeholder: "Press send — this one takes minutes and spends real money",
+    seed: "optimize the triage program",
+    surface: true,
+  },
+  {
     id: "triage",
     path: "a2ui",
     name: "Incident triage",

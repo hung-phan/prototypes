@@ -78,6 +78,13 @@ ROUTES: tuple[dict[str, str], ...] = (
         "streams": "yes, per token",
     },
     {
+        "path": "POST /train",
+        "demo": "dspy.GEPA, optimizing live",
+        "shows": "one GEPA compile, progress crossing from its threads to the loop",
+        "translation": "metric calls -> AG-UI text, then one A2UI surface",
+        "streams": "yes, one line per metric call",
+    },
+    {
         "path": "POST /graph",
         "demo": "LangGraph: draft then critique",
         "shows": "two async DSPy nodes, each streaming its own field",

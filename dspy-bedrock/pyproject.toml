@@ -79,9 +79,10 @@ exclude_also = [
     # is not something the suite should do
     'if __name__ == "__main__":',
 ]
-# The one gap is `_block_to_component`'s match falling through to exit, which cannot
-# happen: the match is exhaustive over the Block union. The gate sits below 100 so an
-# unreachable branch is not a build failure.
+# Two gaps, both deliberate. `_block_to_component`'s match falling through to exit
+# cannot happen: the match is exhaustive over the Block union. `training._bedrock_reflector`
+# builds a boto3 session eagerly, so covering it would make the suite need a real AWS
+# profile. The gate sits below 100 so neither is a build failure.
 fail_under = 95
 
 [tool.ruff]

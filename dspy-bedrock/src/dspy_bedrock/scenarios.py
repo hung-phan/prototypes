@@ -248,3 +248,102 @@ class InvoiceTotal(dspy.Signature):
     footer: str = dspy.InputField(desc="raw invoice footer, any locale, any layout")
     total_cents: int = dspy.OutputField(desc="grand total in minor units, e.g. 123456")
     currency: str = dspy.OutputField(desc="ISO 4217 code, e.g. EUR")
+
+
+# ------------------------------------------------------------------ the training task
+# Shared by examples/gepa_async.py and the /train route, so the thing being optimized
+# in the console is the same program the example documents.
+
+LEVELS = ("low", "medium", "high")
+PRIORITY_FOR = {"low": 3, "medium": 2, "high": 1}
+RUBRIC = (
+    "The rule is: high means customers cannot complete something right now; "
+    "medium means degraded, delayed or staff-only; low means cosmetic."
+)
+
+
+class Triage(dspy.Signature):
+    """Assign a severity to an incident note."""
+
+    note: str = dspy.InputField()
+    severity: str = dspy.OutputField(desc="one of: low, medium, high")
+
+
+class Rank(dspy.Signature):
+    """Turn a severity into an on-call priority number."""
+
+    note: str = dspy.InputField()
+    severity: str = dspy.InputField()
+    priority: int = dspy.OutputField(desc="1 is most urgent, 3 is least")
+
+
+def triage_metric(gold, pred, trace=None, pred_name=None, pred_trace=None):
+    """Half the score for severity, half for a consistent priority, and feedback that
+    names the gold label and restates the rubric so reflection has something to use."""
+    severity = str(getattr(pred, "severity", "") or "").strip().lower()
+    priority = getattr(pred, "priority", None)
+    score = 0.0
+    notes = []
+
+    if severity not in LEVELS:
+        notes.append(
+            f"Severity {severity!r} is unusable: it must be exactly one of "
+            f"{', '.join(LEVELS)} - one lowercase word, no punctuation or explanation, "
+            f"because the next step keys off this string. Expected {gold.severity!r}."
+        )
+    elif severity != gold.severity:
+        notes.append(
+            f"Severity {severity!r} is wrong; the correct label is "
+            f"{gold.severity!r}. {RUBRIC}"
+        )
+    else:
+        score += 0.5
+        notes.append(f"Severity {severity!r} is correct.")
+
+    wanted = PRIORITY_FOR[gold.severity]
+
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        notes.append(
+            f"Priority {priority!r} is not an integer. Return the digit alone. The "
+            f"mapping is fixed: {PRIORITY_FOR}, so this note needed {wanted}."
+        )
+    elif priority != wanted:
+        notes.append(
+            f"Priority {priority} does not match the required mapping "
+            f"{PRIORITY_FOR}; for severity {gold.severity!r} it must be {wanted}."
+        )
+    else:
+        score += 0.5
+        notes.append(f"Priority {priority} matches severity {gold.severity!r}.")
+
+    return dspy.Prediction(score=score, feedback=" ".join(notes))
+
+
+def _graded(note: str, severity: str) -> dspy.Example:
+    return dspy.Example(
+        note=note, severity=severity, priority=PRIORITY_FOR[severity]
+    ).with_inputs("note")
+
+
+TRAINSET = [
+    _graded("Checkout returns HTTP 500 for every customer in eu-west-1.", "high"),
+    _graded("Order confirmation emails have been queued 40 minutes, none sent.", "high"),
+    _graded(
+        "The nightly revenue report landed four hours late; nobody saw stale data.",
+        "medium",
+    ),
+    _graded("Internal admin search takes 12 seconds; only staff are affected.", "medium"),
+    _graded("The marketing site footer still shows last year's copyright.", "low"),
+]
+
+VALSET = [
+    _graded("Image uploads fail for all mobile users with a 413 error.", "high"),
+    _graded(
+        "Search autocomplete is 2s slower than usual but still returns results.", "medium"
+    ),
+    _graded("A tooltip on the settings page has a missing translation string.", "low"),
+    _graded(
+        "Billing exports to the finance bucket stopped overnight; no customer impact.",
+        "medium",
+    ),
+]

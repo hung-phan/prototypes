@@ -898,3 +898,65 @@ async def test_a_custom_event_with_no_delta_opens_the_message_but_sends_nothing(
     assert types.count("TEXT_MESSAGE_START") == 1
     assert types.count("TEXT_MESSAGE_CONTENT") == 1, "the empty delta must be skipped"
     assert types[-1] == "RUN_FINISHED"
+
+
+# ------------------------------------------------------------------- the training route
+
+
+async def test_the_training_route_streams_progress_then_draws_the_result():
+    """The optimizer spends minutes, so progress has to arrive while it runs rather
+    than as one block at the end."""
+    from dspy_bedrock.compose import Heading
+    from dspy_bedrock.showcase import Scored
+
+    async def steps():
+        yield ("progress", {"phase": "baseline", "done": 0, "budget": 2, "score": 0.25})
+        yield ("progress", {"phase": "evaluating", "done": 1, "budget": 2})
+        yield ("progress", {"phase": "evaluating", "done": 2, "budget": 2})
+        yield (
+            "result",
+            Scored(
+                blocks=[Heading(text="One optimizer run")],
+                verdict={"before": 0.25, "after": 0.5, "budget": 2, "instruction": "x"},
+            ),
+        )
+
+    events = await run_events("/train", app=build_app(train=steps))
+    types = [event["type"] for event in events]
+    deltas = [e["delta"] for e in events if e["type"] == "TEXT_MESSAGE_CONTENT"]
+    snapshots = [e["snapshot"] for e in events if e["type"] == "STATE_SNAPSHOT"]
+
+    assert types[0] == "RUN_STARTED"
+    assert types[-1] == "RUN_FINISHED"
+    assert "RUN_ERROR" not in types
+    assert len(deltas) == 3, f"progress did not stream: {deltas}"
+    assert "baseline valset score 0.25" in deltas[0]
+    assert "evaluated 2 of 2" in deltas[2]
+    assert snapshots[0]["after"] == 0.5
+    assert any(e["type"] == "CUSTOM" and e["name"] == "a2ui.surface" for e in events), (
+        "the result surface never arrived"
+    )
+
+
+async def test_a_training_stream_that_yields_no_result_is_an_error_not_an_empty_run():
+    async def steps():
+        yield ("progress", {"phase": "evaluating", "done": 1, "budget": 1})
+
+    events = await run_events("/train", app=build_app(train=steps))
+    types = [event["type"] for event in events]
+
+    assert types[-1] == "RUN_ERROR"
+    assert types[-2] == "TEXT_MESSAGE_END", "the progress message was left open"
+
+
+async def test_a_failing_optimizer_is_reported_as_run_error():
+    async def steps():
+        yield ("progress", {"phase": "baseline", "done": 0, "budget": 1, "score": 0.0})
+
+        raise RuntimeError("the optimizer fell over")
+
+    events = await run_events("/train", app=build_app(train=steps))
+    errors = [e for e in events if e["type"] == "RUN_ERROR"]
+
+    assert errors
+    assert errors[0]["message"] == "the optimizer fell over"
