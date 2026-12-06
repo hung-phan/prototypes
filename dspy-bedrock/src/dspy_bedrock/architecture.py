@@ -80,9 +80,9 @@ ROUTES: tuple[dict[str, str], ...] = (
     {
         "path": "POST /graph",
         "demo": "LangGraph: draft then critique",
-        "shows": "two async DSPy nodes; node milestones rather than tokens",
-        "translation": "graph channel -> AG-UI text messages",
-        "streams": "no - milestones",
+        "shows": "two async DSPy nodes, each streaming its own field",
+        "translation": "graph custom channel -> AG-UI text messages",
+        "streams": "yes, per token, carried by the orchestrator",
     },
 )
 

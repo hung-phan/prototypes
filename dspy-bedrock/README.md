@@ -87,7 +87,7 @@ Each is a different path through the stack and a thread you can keep talking to:
 | Incident triage | `POST /a2ui` | DSPy fills a typed signature; **your code** maps it to A2UI components |
 | Prompt injection | `POST /a2ui` | the same run with four hostile components spliced in, and what survives |
 | Streaming answer | `POST /` | One `dspy.Predict`, tokens as they are generated |
-| LangGraph: draft then critique | `POST /graph` | Two async DSPy nodes; **node milestones, not tokens** |
+| LangGraph: draft then critique | `POST /graph` | Two async DSPy nodes, **each streaming its own field** |
 
 Three comparisons are the point of having eight. **Model-composed** beside **Incident
 triage** is the generative-UI tradeoff: the fixed layout cannot surprise you and cannot
@@ -636,9 +636,24 @@ roughly this event model. It is worth stating because none of it is DSPy-specifi
 New in 3.5: `StreamResponse.is_last_chunk`, so message boundaries come from the
 producer instead of being inferred.
 
-Worth deciding deliberately: streaming node *milestones* rather than tokens is often
-enough, and much cheaper to reason about. Token streaming matters when the output is
-prose; a signature returning structured lists gains little from it.
+### Tokens can ride the orchestrator instead of the module
+
+`/graph` used to call `ainvoke` and emit each finished field as one message. Measured
+live, that was **3,467 characters in 2 deltas**: nineteen seconds of nothing, then two
+blocks. The demo the console's "tokens arriving live" thesis rests on was the one demo
+not doing it, and its own docstring claimed a `custom` channel it never used.
+
+Now each node streams its field through `runner.astream` and pushes the deltas to
+LangGraph's writer, and the route reads `astream(stream_mode=["custom", "values"])` -
+`custom` for the tokens, `values` for the final state the snapshot needs. Same numbers
+after: **236 deltas, first token at 2.2s** rather than 16.5s.
+
+Two things that are easy to get wrong here. `get_stream_writer()` is a no-op under
+`ainvoke` rather than an error, so one node body serves an invoked graph and a streamed
+one - which is what keeps the existing non-streaming tests honest. And a cached call
+emits no deltas at all, so a node that only forwarded deltas would leave the pane
+blank where the old code at least showed the text; `streamed_field` sends the field
+whole when nothing streamed.
 
 ## Deno
 
