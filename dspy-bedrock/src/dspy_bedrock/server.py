@@ -347,9 +347,9 @@ def build_app(
     async def run_graph(run_input: RunAgentInput, request: Request):
         """The LangGraph demo: two async DSPy nodes in sequence, draft then critique.
 
-        Its events come from the graph's own `custom` channel rather than from
-        streamify, so the browser sees node milestones instead of tokens - which is the
-        comparison worth having beside the token-streamed routes.
+        Tokens come from the graph's own `custom` channel rather than from streamify
+        directly, which is the comparison worth having: the same deltas reach the
+        browser, carried by the orchestrator instead of by one streamed module.
         """
         encoder = EventEncoder(accept=request.headers.get("accept", ""))
         question = _question_from(run_input)
@@ -364,41 +364,59 @@ def build_app(
                 )
             )
 
+            compiled = graph if graph is not None else build_graph()
+            opened: dict[str, str] = {}
+            result: dict[str, Any] = {}
+
             try:
-                compiled = graph if graph is not None else build_graph()
-                result = await compiled.ainvoke(
+                async for mode, payload in compiled.astream(
                     {
                         "question": question,
                         "history": _history_from(
                             run_input, asks="question", answers="answer"
                         ),
-                    }
-                )
+                    },
+                    stream_mode=["custom", "values"],
+                ):
+                    if mode == "values":
+                        result = dict(payload)
+
+                        continue
+
+                    field = str(payload.get("field", ""))
+
+                    if field not in opened:
+                        opened[field] = str(uuid.uuid4())
+
+                        yield encoder.encode(
+                            TextMessageStartEvent(
+                                message_id=opened[field],
+                                role="assistant",
+                                metadata={"predict_name": "graph", "field": field},
+                            )
+                        )
+
+                    if delta := payload.get("delta"):
+                        yield encoder.encode(
+                            TextMessageContentEvent(
+                                message_id=opened[field], delta=str(delta)
+                            )
+                        )
             except Exception as error:
+                # close what is open, or the client is left mid-message
+                for message_id in opened.values():
+                    yield encoder.encode(TextMessageEndEvent(message_id=message_id))
+
                 yield encoder.encode(
                     RunErrorEvent(message=str(error), code=type(error).__name__)
                 )
 
                 return
 
-            for field in ("answer", "verdict"):
-                message_id = str(uuid.uuid4())
-
-                yield encoder.encode(
-                    TextMessageStartEvent(
-                        message_id=message_id,
-                        role="assistant",
-                        metadata={"predict_name": "graph", "field": field},
-                    )
-                )
-                yield encoder.encode(
-                    TextMessageContentEvent(
-                        message_id=message_id, delta=str(result.get(field, ""))
-                    )
-                )
+            for message_id in opened.values():
                 yield encoder.encode(TextMessageEndEvent(message_id=message_id))
 
-            yield encoder.encode(StateSnapshotEvent(snapshot=dict(result)))
+            yield encoder.encode(StateSnapshotEvent(snapshot=result))
             yield encoder.encode(RunFinishedEvent(thread_id=thread_id, run_id=run_id))
 
         return StreamingResponse(events(), media_type=encoder.get_content_type())

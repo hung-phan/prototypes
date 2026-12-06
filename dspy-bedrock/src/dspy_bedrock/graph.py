@@ -1,8 +1,8 @@
 """A small LangGraph graph with DSPy modules inside it.
 
-DSPy lives inside node closures rather than as a
-LangGraph node class, the graph is fully async, and nodes get a writer to push
-streaming events out through LangGraph's ``custom`` channel.
+DSPy lives inside node closures rather than as a LangGraph node class, the graph is
+fully async, and each node pushes its own tokens out through LangGraph's ``custom``
+channel as they arrive.
 
 ``custom`` rather than ``astream_events`` on purpose: these nodes call DSPy directly
 instead of being LangChain Runnables, so ``astream_events``' automatic ``on_llm_stream``
@@ -12,8 +12,12 @@ callbacks would never fire.
 from typing import Annotated, Any
 
 import dspy
+from dspy.streaming import StreamResponse
+from langgraph.config import get_stream_writer
 from langgraph.graph import END, START, StateGraph
 from typing_extensions import TypedDict
+
+from dspy_bedrock.runner import astream
 
 
 class Draft(dspy.Signature):
@@ -72,6 +76,35 @@ def _last_write(current: Any, incoming: Any) -> Any:
     return incoming if incoming is not None else current
 
 
+async def streamed_field(module: dspy.Module, field: str, **inputs: Any) -> str:
+    """Push one output field down the custom channel as it arrives, and return it whole.
+
+    LangGraph's writer discards under ``ainvoke``, so one node body serves both an
+    invoked graph and a streamed one.
+    """
+    writer = get_stream_writer()
+    streamed = False
+    last: Any = None
+
+    async for chunk in astream(module, fields=[("", field)], **inputs):
+        if isinstance(chunk, StreamResponse):
+            writer({"field": chunk.signature_field_name, "delta": chunk.chunk})
+            streamed = True
+        else:
+            # streamify yields the Prediction last, so whatever ends the stream holds
+            # the finished field
+            last = chunk
+
+    whole = str(getattr(last, field, "") or "")
+
+    if not streamed and whole:
+        # a cached call emits no deltas at all, and nor does a module with no
+        # predictor; send the field whole rather than leaving the pane blank
+        writer({"field": field, "delta": whole})
+
+    return whole
+
+
 class ReviewState(TypedDict):
     question: str
     history: dspy.History
@@ -91,19 +124,21 @@ def build_graph(
     critique = critique if critique is not None else CritiqueModule()
 
     async def draft_node(state: ReviewState) -> dict[str, Any]:
-        prediction = await draft.acall(
+        answer = await streamed_field(
+            draft,
+            "answer",
             question=state["question"],
             history=state.get("history") or dspy.History(messages=[]),
         )
 
-        return {"answer": prediction.answer}
+        return {"answer": answer}
 
     async def critique_node(state: ReviewState) -> dict[str, Any]:
-        prediction = await critique.acall(
-            question=state["question"], answer=state["answer"]
+        verdict = await streamed_field(
+            critique, "verdict", question=state["question"], answer=state["answer"]
         )
 
-        return {"verdict": prediction.verdict}
+        return {"verdict": verdict}
 
     # ty does not see a plain TypedDict as satisfying langgraph's TypedDictLikeV1/V2
     # structural bounds; the graph compiles and runs, and the tests cover it

@@ -166,10 +166,11 @@ const DEMOS = [
     id: "graph",
     path: "graph",
     name: "LangGraph: draft then critique",
-    hint: "Two async DSPy nodes in sequence, milestones not tokens",
+    hint: "Two async DSPy nodes in sequence, each streaming its own field",
     blurb:
-      "Two async DSPy modules as LangGraph nodes. Its events are node milestones rather "
-      + "than tokens, which is the comparison worth having beside the route above.",
+      "Two async DSPy modules as LangGraph nodes. The draft streams token by token, "
+      + "then the critique does, both pushed down LangGraph's own custom channel - so "
+      + "the comparison with the route above is the carrier, not the granularity.",
     placeholder: "Ask something worth critiquing…",
     seed: "Why is a connection pool better than one connection per request?",
     reply: "answer",

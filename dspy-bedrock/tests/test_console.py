@@ -226,8 +226,8 @@ async def test_an_unrenderable_surface_becomes_a_run_error_not_a_bad_payload(mon
 
 
 async def test_the_langgraph_route_answers_then_critiques():
-    """The graph demo's own route. Its events are node milestones rather than tokens,
-    which is the comparison the console puts beside the streamed routes."""
+    """The graph demo's own route. Its tokens ride the graph's custom channel, so the
+    comparison beside the streamed routes is the carrier, not the granularity."""
     from dspy_bedrock.graph import build_graph
 
     class Drafted(dspy.Module):
@@ -257,15 +257,22 @@ async def test_a_failing_graph_is_reported_as_run_error_not_raised():
     """A UI that loses the connection learns nothing; the run has to terminate itself."""
 
     class Broken:
-        async def ainvoke(self, _state):
+        """Fails after a delta is already out, which is what a node blowing up mid-run
+        looks like - the half-open message still has to be closed."""
+
+        async def astream(self, _state, stream_mode=None):
+            yield "custom", {"field": "answer", "delta": "partial"}
+
             raise RuntimeError("the graph fell over")
 
     events = await run_events("/graph", app=build_app(graph=Broken()))
+    types = [event["type"] for event in events]
     errors = [e for e in events if e["type"] == "RUN_ERROR"]
 
     assert errors
     assert errors[0]["message"] == "the graph fell over"
-    assert events[-1]["type"] == "RUN_ERROR", "nothing should follow the error"
+    assert types[-1] == "RUN_ERROR", "nothing should follow the error"
+    assert types[-2] == "TEXT_MESSAGE_END", "the open message was left dangling"
 
 
 # ---------------------------------------------------- the composed and static routes
@@ -850,3 +857,44 @@ async def test_a_scored_route_refuses_a_surface_the_renderer_could_not_resolve()
 
     # an empty block list is representable: it draws the "no blocks" note, not a crash
     assert any("no blocks" in (t or "") for t in texts)
+
+
+async def test_the_langgraph_route_streams_many_deltas_per_field():
+    """The stubbed route test only ever sends one delta per field, which would pass
+    just as well if the route had stayed on ainvoke."""
+    from tests.test_graph import built_graph
+
+    events = await run_events("/graph", app=build_app(graph=built_graph()))
+    per_field: dict[str, int] = {}
+    owner = {
+        event["messageId"]: event["metadata"]["field"]
+        for event in events
+        if event["type"] == "TEXT_MESSAGE_START"
+    }
+
+    for event in events:
+        if event["type"] == "TEXT_MESSAGE_CONTENT":
+            field = owner[event["messageId"]]
+            per_field[field] = per_field.get(field, 0) + 1
+
+    assert sorted(per_field) == ["answer", "verdict"]
+    assert min(per_field.values()) > 1, f"a field arrived whole: {per_field}"
+    assert [e["type"] for e in events][-1] == "RUN_FINISHED"
+
+
+async def test_a_custom_event_with_no_delta_opens_the_message_but_sends_nothing():
+    """A node may announce a field before it has text; that must not emit an empty
+    content event."""
+
+    class Announcing:
+        async def astream(self, _state, stream_mode=None):
+            yield "custom", {"field": "answer"}
+            yield "custom", {"field": "answer", "delta": "then text"}
+            yield "values", {"answer": "then text"}
+
+    events = await run_events("/graph", app=build_app(graph=Announcing()))
+    types = [event["type"] for event in events]
+
+    assert types.count("TEXT_MESSAGE_START") == 1
+    assert types.count("TEXT_MESSAGE_CONTENT") == 1, "the empty delta must be skipped"
+    assert types[-1] == "RUN_FINISHED"
