@@ -65,7 +65,11 @@ def test_read_ledger_returns_the_csv():
     assert loop.read_ledger("ledger-1").startswith("txn_id,amount")
 
 
-def test_one_step_adopts_only_tools_from_the_menu(dummy):
+def test_one_step_adopts_only_tools_from_the_menu(monkeypatch, dummy):
+    # the selector always answers "A", so pin the blind shuffle: reversed, "A" is the
+    # composed final harness rather than whichever entry a random shuffle put first
+    monkeypatch.setattr(loop.random, "shuffle", lambda pool: pool.reverse())
+
     result = loop.h2_step(loop.BASE, "ledger-1", [], dummy)
 
     assert result["adopted"]["tools"] == ["sum_amounts"], "not_a_tool must be dropped"
