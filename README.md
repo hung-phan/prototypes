@@ -7,5 +7,6 @@ with its own toolchain and dependencies — there is no shared build at the root
 |---|---|---|
 | [go-websocket](go-websocket/) | Go 1.26 | WebSocket and TCP server: connection hub, per-connection handlers with health checks, batched reads and writes |
 | [dspy-bedrock](dspy-bedrock/) | Python 3.14 | DSPy 3.5 on Bedrock with LangGraph, AG-UI and A2UI: RLM, Flex, GEPA training, token streaming and async |
+| [harness2-dspy](harness2-dspy/) | Python 3.14 | Harness2-style label-free harness refinement around a DSPy ReAct agent: propose, probe, compose, select, reflect |
 
 Agent guidance lives in [AGENTS.md](AGENTS.md).

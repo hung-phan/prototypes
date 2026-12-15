@@ -1,0 +1,183 @@
+"""The Harness2 loop, offline: DummyLM answers every call, so no model and no spend."""
+
+import json
+
+import dspy
+import pytest
+from dspy.utils import DummyLM
+
+from harness2_dspy import loop
+
+# every LM call gets the same superset reply; each signature parses the fields it needs
+REPLY = {
+    "next_thought": "done",
+    "reasoning": "r",
+    "tool_calls": json.dumps(
+        {"tool_calls": [{"name": "submit", "args": {"answer": 1.0}}]}
+    ),
+    "answer": "1.0",
+    "new_instructions": "Use sum_amounts with dedupe_by_txn_id=True.",
+    "tools": '["sum_amounts", "not_a_tool"]',
+    "best": "A",
+    "lesson": "When rows repeat, dedupe first.",
+}
+
+
+@pytest.fixture
+def chat_adapter():
+    """main() calls dspy.configure, which a dspy.context would shadow - so the adapter
+    has to be global for that test, and restored after it."""
+    adapter = dspy.ChatAdapter()
+    dspy.configure(adapter=adapter)
+    yield adapter
+    dspy.configure(lm=None, adapter=None)
+
+
+@pytest.fixture
+def dummy():
+    # pin the format DummyLM writes; newer DSPy may default to another adapter
+    adapter = dspy.ChatAdapter()
+    lm = DummyLM([REPLY] * 400, adapter=adapter)
+
+    with dspy.context(lm=lm, adapter=adapter):
+        yield lm
+
+
+@pytest.mark.parametrize("task_id", list(loop.TASKS))
+def test_the_gold_answer_is_what_the_dedupe_tool_computes(task_id):
+    task = loop.TASKS[task_id]
+
+    assert loop.sum_amounts(task_id, task["sign"], dedupe_by_txn_id=True).startswith(
+        f"{task['gold']} "
+    )
+
+
+@pytest.mark.parametrize("task_id", list(loop.TASKS))
+def test_every_ledger_has_duplicates_to_catch(task_id):
+    """Without duplicates the naive sum is right and the loop has nothing to fix."""
+    assert not loop.count_duplicates(task_id).startswith("0 ")
+    naive = loop.sum_amounts(task_id, loop.TASKS[task_id]["sign"])
+
+    assert not naive.startswith(f"{loop.TASKS[task_id]['gold']} ")
+
+
+def test_read_ledger_returns_the_csv():
+    assert loop.read_ledger("ledger-1").startswith("txn_id,amount")
+
+
+def test_one_step_adopts_only_tools_from_the_menu(monkeypatch, dummy):
+    # the selector always answers "A", so pin the blind shuffle: reversed, "A" is the
+    # composed final harness rather than whichever entry a random shuffle put first
+    monkeypatch.setattr(loop.random, "shuffle", lambda pool: pool.reverse())
+
+    result = loop.h2_step(loop.BASE, "ledger-1", [], dummy)
+
+    assert result["adopted"]["tools"] == ["sum_amounts"], "not_a_tool must be dropped"
+    assert result["delivered"] == 1.0
+    assert result["lesson"] == "When rows repeat, dedupe first."
+
+
+def test_a_proposal_with_no_valid_tool_keeps_the_current_harness():
+    out = dspy.Prediction(new_instructions="anything", tools=["not_a_tool"])
+
+    assert loop._valid(out, loop.BASE) == loop.BASE
+    assert loop._valid(out, loop.BASE) is not loop.BASE, "a copy, never the base itself"
+
+
+def test_a_crashed_run_is_recorded_rather_than_raised(monkeypatch):
+    def explode(**_):
+        raise RuntimeError("provider down")
+
+    monkeypatch.setattr(dspy.ReAct, "__call__", lambda self, **kw: explode(**kw))
+
+    run = loop.rollout(loop.BASE, "ledger-1")
+
+    assert run["answer"] is None
+    assert "provider down" in run["trajectory"]
+
+
+def test_every_rollout_failing_names_the_cause(monkeypatch, dummy):
+    """The original bug: an empty pool raised IndexError and hid why every run failed."""
+    monkeypatch.setattr(
+        loop, "rollout", lambda h, tid: {"answer": None, "trajectory": "RUN FAILED: boom"}
+    )
+
+    with pytest.raises(RuntimeError, match="boom"):
+        loop.h2_step(loop.BASE, "ledger-1", [], dummy)
+
+
+def test_main_runs_every_task_and_writes_the_library(
+    monkeypatch, tmp_path, capsys, chat_adapter
+):
+    built: list[dict] = []
+
+    def fake_lm(model, **kwargs):
+        built.append({"model": model, **kwargs})
+
+        return DummyLM([REPLY] * 400, adapter=chat_adapter)
+
+    monkeypatch.setattr(dspy, "LM", fake_lm)
+    library = tmp_path / "library" / "accounting.json"
+
+    loop.main(["--lm", "agent-model", "--library", str(library)])
+
+    entries = json.loads(library.read_text())["entries"]
+    printed = capsys.readouterr().out
+
+    assert [e["task"] for e in entries] == list(loop.TASKS)
+    assert printed.count("delivered=") == len(loop.TASKS)
+    # the agent sends no temperature: Bedrock Claude rejects anything but 1
+    assert built[0] == {"model": "agent-model", "temperature": None}
+    assert built[1]["model"] == "agent-model", "the improver defaults to --lm"
+
+
+def test_each_task_starts_from_base_and_sees_earlier_entries_as_examples(
+    monkeypatch, tmp_path
+):
+    """The overfit fix: task 1's adopted wording must not become task 2's base."""
+    seen: list[tuple[dict, list[str]]] = []
+
+    def fake_step(harness, task_id, lessons, improver, k=1):
+        seen.append((harness, list(lessons)))
+
+        return {
+            "base_answer": 0.0,
+            "delivered": 0.0,
+            "adopted_label": "inv",
+            "adopted": {"instructions": f"tuned for {task_id}", "tools": ["sum_amounts"]},
+            "lesson": "",
+        }
+
+    monkeypatch.setattr(loop, "h2_step", fake_step)
+    monkeypatch.setattr(dspy, "LM", lambda model, **kwargs: None)
+
+    loop.main(["--lm", "m", "--library", str(tmp_path / "lib.json")])
+
+    assert all(harness is loop.BASE for harness, _ in seen)
+    assert [len(lessons) for _, lessons in seen] == [0, 1, 2]
+    assert "tuned for ledger-1" in seen[1][1][0]
+
+
+def test_an_existing_library_is_read_before_the_first_task(monkeypatch, tmp_path):
+    path = tmp_path / "lib.json"
+    path.write_text(json.dumps({"entries": [{"task": "earlier", "lesson": "x"}]}))
+    first_lessons: list[list[str]] = []
+
+    def fake_step(harness, task_id, lessons, improver, k=1):
+        first_lessons.append(list(lessons))
+
+        return {
+            "base_answer": None,
+            "delivered": None,
+            "adopted_label": "base",
+            "adopted": harness,
+            "lesson": "",
+        }
+
+    monkeypatch.setattr(loop, "h2_step", fake_step)
+    monkeypatch.setattr(dspy, "LM", lambda model, **kwargs: None)
+
+    loop.main(["--lm", "m", "--library", str(path)])
+
+    assert "earlier" in first_lessons[0][0]
+    assert not loop._correct(None, 1.0), "a missing answer is never correct"

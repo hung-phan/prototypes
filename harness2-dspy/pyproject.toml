@@ -1,0 +1,59 @@
+[project]
+name = "harness2-dspy"
+version = "0.1.0"
+description = "Harness2-style label-free harness refinement around a DSPy ReAct agent"
+requires-python = ">=3.12,<3.15"
+dependencies = [
+    # litellm carries the bedrock/... and openai/... model strings the CLI accepts
+    "dspy[litellm]==3.5.0",
+    # litellm's Bedrock provider signs requests with boto3
+    "boto3>=1.43",
+]
+
+[project.scripts]
+harness2-dspy = "harness2_dspy.loop:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8",
+    "pytest-cov>=7.1.0",
+    "ruff>=0.17.6",
+    "ty>=1.0.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/harness2_dspy"]
+
+[tool.pytest.ini_options]
+addopts = ["--strict-markers", "--strict-config", "--import-mode=importlib"]
+testpaths = ["tests"]
+
+[tool.coverage.run]
+source = ["src/harness2_dspy"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+# the module entry guard only calls main(), which the tests drive directly
+exclude_also = ['if __name__ == "__main__":']
+fail_under = 95
+
+[tool.ruff]
+target-version = "py312"
+line-length = 90
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["F", "E", "W", "I", "UP", "B", "C4", "SIM", "RUF", "S", "PTH", "RET", "TRY"]
+ignore = [
+    "TRY003",  # long messages inline: errors here say what failed and why
+    "S101",    # assert is how pytest works
+    "S311",    # random picks toy ledgers and shuffles labels; nothing here is security
+]
+
+[tool.ty.src]
+include = ["src", "tests"]

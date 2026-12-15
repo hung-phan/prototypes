@@ -1,0 +1,8 @@
+# Zed and other editors look for a venv at the directory they open. This project is a
+# subdirectory of the repo, so without this they find nothing: mise activates
+# ./.venv on cd, and uv reuses it.
+[tools]
+python = "3.14"
+
+[env]
+_.python.venv = { path = ".venv", create = true }

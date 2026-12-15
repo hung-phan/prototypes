@@ -1,0 +1,32 @@
+name: harness2-dspy
+
+on:
+  push:
+    branches: [master]
+    paths: ['harness2-dspy/**', '.github/workflows/harness2-dspy.yml']
+  pull_request:
+    paths: ['harness2-dspy/**', '.github/workflows/harness2-dspy.yml']
+
+defaults:
+  run:
+    working-directory: harness2-dspy
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: harness2-dspy/uv.lock
+
+      - run: uv sync --frozen
+
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      - run: uv run ty check
+
+      # no LM credentials here: DummyLM answers every call
+      - run: uv run pytest -q --cov --cov-report=term-missing
