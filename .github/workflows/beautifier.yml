@@ -26,10 +26,18 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps chromium
 
-      # the page loads its models from the MediaPipe CDNs, so this needs network; the
-      # server binds loopback only, the same as a local run
+      # the pinned models and wasm, keyed on the script that pins them
+      - uses: actions/cache@v4
+        with:
+          path: beautifier/vendor
+          key: mediapipe-${{ hashFiles('beautifier/fetch-models.sh') }}
+      - run: ./fetch-models.sh
+
+      # loopback only, the same as a local run
       - run: python3 -m http.server 8777 --bind 127.0.0.1 &
 
-      - run: npm run shot
-      - run: FACE=face2 npm run shot
+      # vendored: no request may leave loopback
+      - run: EXPECT_LOCAL=1 npm run shot
+      # CDN: the path a user gets without fetch-models.sh
+      - run: CDN=1 FACE=face2 npm run shot
       - run: npm run diag

@@ -2,3 +2,4 @@ node_modules/
 # renders from shot.mjs and probe.mjs
 out-*.png
 probe-*.png
+vendor/
