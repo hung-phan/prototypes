@@ -181,3 +181,103 @@ def test_an_existing_library_is_read_before_the_first_task(monkeypatch, tmp_path
 
     assert "earlier" in first_lessons[0][0]
     assert not loop._correct(None, 1.0), "a missing answer is never correct"
+
+
+LARGE = loop.build_tasks(6, 300)
+
+
+@pytest.mark.parametrize("task_id", list(LARGE))
+def test_large_ledgers_still_punish_skipping_the_dedupe(monkeypatch, task_id):
+    """The experiment ledgers have to keep the property the toy ones have: summing
+    without deduplicating gives the wrong answer, for every question type."""
+    monkeypatch.setattr(loop, "TASKS", LARGE)
+    task = LARGE[task_id]
+
+    assert task["ledger"].count("\n") - 1 == 300 + 75, "300 unique rows plus 75 repeats"
+    assert loop.sum_amounts(task_id, task["sign"], dedupe_by_txn_id=True).startswith(
+        f"{task['gold']} "
+    )
+    assert not loop.sum_amounts(task_id, task["sign"]).startswith(f"{task['gold']} ")
+
+
+def test_tasks_cycle_through_the_three_questions():
+    signs = [task["sign"] for task in loop.build_tasks(6).values()]
+
+    assert signs == ["all", "negative", "positive"] * 2
+
+
+def test_main_sizes_the_run_and_prints_a_score(monkeypatch, tmp_path, capsys):
+    def fake_step(harness, task_id, lessons, improver, k=1):
+        gold = loop.TASKS[task_id]["gold"]
+
+        return {
+            "base_answer": 0.0,  # wrong
+            "delivered": gold,  # right
+            "adopted_label": "final",
+            "adopted": harness,
+            "lesson": "",
+        }
+
+    monkeypatch.setattr(loop, "h2_step", fake_step)
+    monkeypatch.setattr(dspy, "LM", lambda model, **kwargs: None)
+
+    try:
+        loop.main(
+            [
+                "--lm",
+                "m",
+                "--tasks",
+                "4",
+                "--rows",
+                "40",
+                "--library",
+                str(tmp_path / "lib.json"),
+            ]
+        )
+        assert len(loop.TASKS) == 4
+    finally:
+        loop.TASKS.clear()
+        loop.TASKS.update(loop.build_tasks())
+
+    assert "base 0/4 correct, delivered 4/4 correct" in capsys.readouterr().out
+
+
+def test_menu_narrows_what_the_improvers_can_enable(monkeypatch, tmp_path):
+    offered: list[set[str]] = []
+
+    def fake_step(harness, task_id, lessons, improver, k=1):
+        offered.append(set(loop.TOOL_MENU))
+
+        return {
+            "base_answer": None,
+            "delivered": None,
+            "adopted_label": "base",
+            "adopted": harness,
+            "lesson": "",
+        }
+
+    monkeypatch.setattr(loop, "h2_step", fake_step)
+    monkeypatch.setattr(dspy, "LM", lambda model, **kwargs: None)
+
+    try:
+        loop.main(
+            [
+                "--lm",
+                "m",
+                "--menu",
+                "read_ledger, count_duplicates",
+                "--library",
+                str(tmp_path / "lib.json"),
+            ]
+        )
+    finally:
+        loop.TOOL_MENU.clear()
+        loop.TOOL_MENU.update(loop.ALL_TOOLS)
+
+    assert offered == [{"read_ledger", "count_duplicates"}] * len(loop.TASKS)
+
+
+@pytest.mark.parametrize("menu", ["sum_amounts", "read_ledger,not_a_tool"])
+def test_menu_rejects_a_set_the_base_harness_cannot_run(menu):
+    with pytest.raises(SystemExit):
+        loop.main(["--lm", "m", "--menu", menu])

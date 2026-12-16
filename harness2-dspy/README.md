@@ -30,6 +30,11 @@ uv run pytest --cov                      # offline: DummyLM answers every call
 # live: AWS_PROFILE and AWS_REGION in the environment, any LiteLLM model string
 uv run harness2-dspy --lm bedrock/us.anthropic.claude-sonnet-4-6
 uv run harness2-dspy --lm <agent model> --improver-lm <stronger model> --k 2
+
+# the experiment below: a weak agent, big ledgers, optionally a narrower tool menu
+uv run harness2-dspy --lm bedrock/us.anthropic.claude-haiku-4-5-20251001-v1:0 \
+  --improver-lm bedrock/us.anthropic.claude-sonnet-4-6 --tasks 6 --rows 300 \
+  [--menu read_ledger,count_duplicates]
 ```
 
 A run writes `library/accounting.json` (gitignored). Each task appends an entry; delete
@@ -38,12 +43,49 @@ toy ledgers - a few dollars on Sonnet. Upstream Harness2 spends roughly 4,000 ag
 runs per task; for scale, `dspy.GEPA(auto="light")` on a comparable two-predictor
 program is 754 metric calls.
 
+## Does the loop help? Only when the menu can close the gap
+
+On the toy ledgers the base agent is already right, so there is nothing to improve.
+Headroom first, measured with the base harness alone: Haiku 4.5 gets **6/6** on 18-row
+ledgers and **0/6** on 300-row ones (375 rows with the repeats). It sums by eye and
+lands far off - 35,451 where the answer is 87,714.
+
+Then the loop on those six 300-row ledgers, Haiku as the agent and Sonnet 4.6 as the
+improver, one pass each:
+
+| tool menu | base | delivered | time |
+|---|---|---|---|
+| full: `read_ledger`, `sum_amounts`, `count_duplicates` | 0/6 | **6/6** | 220s |
+| no `sum_amounts`: `read_ledger`, `count_duplicates` | 0/6 | **0/6** | 779s |
+
+The 6/6 is real but easy. Every adopted harness turns on
+`sum_amounts(dedupe_by_txn_id=True)`, a tool that answers the question in one call, so
+what the loop learned was which tool to use. It did learn that within a single task:
+ledger-1 was fixed before the library held any lesson.
+
+The ablation is the honest test, and it shows the limit. With the arithmetic tool gone,
+the improvers wrote the right procedure - read, find duplicates, keep one row each,
+filter by sign, sum - and Haiku still could not carry it out by hand over 375 rows.
+Some answers moved closer (33,571 to 53,588 against 104,201), one moved further away
+(81,915 to 63,648), none came out right. The blind selector had the source ledger and
+still could not tell a right answer from a wrong one, because checking it is the same
+arithmetic.
+
+So editing instructions does not close a capability gap. The loop helped exactly when
+the vetted menu contained something that closed it, which makes the tool menu, not the
+prompt editing, the part worth designing. This is one pass over six tasks with no
+repeats: indicative, not a measurement with error bars.
+
+Two smaller things the runs showed. An adopted harness named the dedupe parameter
+`dedupe=true` rather than `dedupe_by_txn_id=true`, and Haiku called the tool correctly
+anyway. And the reflector wrote the same lesson six times in different words, so the
+library accumulates near-duplicates rather than distinct knowledge.
+
 ## What running it found
 
-**Base is already right.** Measured live on Sonnet 4.6, all three ledgers: base
-correct, delivered correct, in 85 seconds. Sonnet deduplicates 23 rows in its head, so
-these tasks cannot show the loop helping. Measuring that needs a weaker agent model or
-ledgers with hundreds of rows - the loop is not the bottleneck, the task set is.
+**Base is already right on the toy ledgers.** Measured live on Sonnet 4.6, all three:
+base correct, delivered correct, in 85 seconds. Sonnet deduplicates 23 rows in its
+head, which is why the experiment above uses Haiku and 300-row ledgers.
 
 **Bedrock Claude rejects `temperature=0.7`.** "`temperature` may only be set to 1 when
 thinking is enabled." The agent LM sends no temperature at all; the improver sends 1.0.
