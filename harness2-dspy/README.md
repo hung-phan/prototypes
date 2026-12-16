@@ -76,10 +76,28 @@ the vetted menu contained something that closed it, which makes the tool menu, n
 prompt editing, the part worth designing. This is one pass over six tasks with no
 repeats: indicative, not a measurement with error bars.
 
-Two smaller things the runs showed. An adopted harness named the dedupe parameter
-`dedupe=true` rather than `dedupe_by_txn_id=true`, and Haiku called the tool correctly
-anyway. And the reflector wrote the same lesson six times in different words, so the
-library accumulates near-duplicates rather than distinct knowledge.
+An adopted harness once named the dedupe parameter `dedupe=true` rather than
+`dedupe_by_txn_id=true`, and Haiku called the tool correctly anyway.
+
+### The library kept one lesson six times
+
+On that full-menu run the reflector wrote the same lesson for all six tasks in
+different words, so the library grew without learning anything. It now sees the
+lessons already stored and is told a rephrasing is not a new lesson; `main()` also
+drops a verbatim repeat. Rerun on the same six ledgers:
+
+| | lessons stored | distinct | delivered |
+|---|---|---|---|
+| before | 6 | 1 | 6/6 |
+| after | 3 | 3 | 6/6 |
+
+The three that survive say different things - use the dedupe flag, use the
+aggregation tool rather than summing raw rows, pass `sign` rather than filtering by
+hand - and the last three tasks added nothing. One caveat: the second lesson justifies
+itself with "the raw output may be truncated", which is not true here: `read_ledger`
+returns the whole ledger. The reflector reports causes the trajectories do not show,
+so a lesson is a hypothesis to re-check, which is how the proposer is told to read
+them.
 
 ## What running it found
 

@@ -229,13 +229,16 @@ class Reflect(dspy.Signature):
     __doc__ = (
         "Compare the base and adopted harness and the runs. Write at most ONE lesson "
         "that transfers to other tasks in this domain, phrased as 'When <situation>, "
-        "<do this>'. Return an empty string if the evidence is confounded or weak. "
+        "<do this>'. Return an empty string if the evidence is confounded or weak, or "
+        "if one of the known lessons already says it - a rephrasing is not a new "
+        "lesson. Never explain why there is no lesson; return the empty string. "
         + NO_ANSWERS
     )
     question: str = dspy.InputField()
     base: dict = dspy.InputField()
     adopted: dict = dspy.InputField()
     runs: list[dict] = dspy.InputField()
+    known: list[str] = dspy.InputField(desc="lessons already in this domain's library")
     lesson: str = dspy.OutputField()
 
 
@@ -253,7 +256,12 @@ def _valid(out: Any, fallback: dict) -> dict:
 
 
 def h2_step(
-    harness: dict, task_id: str, lessons: list[str], improver: dspy.LM, k: int = 1
+    harness: dict,
+    task_id: str,
+    lessons: list[str],
+    improver: dspy.LM,
+    k: int = 1,
+    known: list[str] | None = None,
 ) -> dict:
     question = TASKS[task_id]["question"]
     menu = {name: f.__doc__ for name, f in TOOL_MENU.items()}
@@ -319,6 +327,7 @@ def h2_step(
             base=harness,
             adopted=adopted,
             runs=[{"label": name, **result} for name, _, result in pool],
+            known=known or [],
         ).lesson.strip()
 
     return {
@@ -331,6 +340,12 @@ def h2_step(
 
 
 # --------------------------------------------------- task stream with a domain library
+
+
+def _same_text(lesson: str, known: list[str]) -> bool:
+    folded = " ".join(lesson.casefold().split())
+
+    return bool(folded) and any(folded == " ".join(k.casefold().split()) for k in known)
 
 
 def _correct(value: Any, gold: float) -> bool:
@@ -383,9 +398,16 @@ def main(argv: list[str] | None = None) -> None:
         # each task starts from BASE, as in Harness2: an earlier adopted harness is an
         # example to re-check, not the next base - otherwise task 1's wording overfits
         examples = [json.dumps(entry) for entry in library["entries"]]
-        result = h2_step(BASE, task_id, examples, improver, k=args.k)
+        known = [entry["lesson"] for entry in library["entries"] if entry.get("lesson")]
+        result = h2_step(BASE, task_id, examples, improver, k=args.k, known=known)
+        lesson = result["lesson"]
+
+        # the reflector judges paraphrase; this only catches it repeating itself verbatim
+        if _same_text(lesson, known):
+            lesson = ""
+
         library["entries"].append(
-            {"task": task_id, "harness": result["adopted"], "lesson": result["lesson"]}
+            {"task": task_id, "harness": result["adopted"], "lesson": lesson}
         )
         library_path.write_text(json.dumps(library, indent=2))
 
@@ -396,7 +418,7 @@ def main(argv: list[str] | None = None) -> None:
             f"delivered={result['delivered']} ({delivered_ok})  "
             f"adopted={result['adopted_label']}"
         )
-        print(f"  harness: {result['adopted']}\n  lesson: {result['lesson'] or '-'}")
+        print(f"  harness: {result['adopted']}\n  lesson: {lesson or '-'}")
         scores["base"] += base_ok == "ok"
         scores["delivered"] += delivered_ok == "ok"
 

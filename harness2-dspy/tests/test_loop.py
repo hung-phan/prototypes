@@ -137,7 +137,7 @@ def test_each_task_starts_from_base_and_sees_earlier_entries_as_examples(
     """The overfit fix: task 1's adopted wording must not become task 2's base."""
     seen: list[tuple[dict, list[str]]] = []
 
-    def fake_step(harness, task_id, lessons, improver, k=1):
+    def fake_step(harness, task_id, lessons, improver, k=1, known=None):
         seen.append((harness, list(lessons)))
 
         return {
@@ -163,7 +163,7 @@ def test_an_existing_library_is_read_before_the_first_task(monkeypatch, tmp_path
     path.write_text(json.dumps({"entries": [{"task": "earlier", "lesson": "x"}]}))
     first_lessons: list[list[str]] = []
 
-    def fake_step(harness, task_id, lessons, improver, k=1):
+    def fake_step(harness, task_id, lessons, improver, k=1, known=None):
         first_lessons.append(list(lessons))
 
         return {
@@ -207,7 +207,7 @@ def test_tasks_cycle_through_the_three_questions():
 
 
 def test_main_sizes_the_run_and_prints_a_score(monkeypatch, tmp_path, capsys):
-    def fake_step(harness, task_id, lessons, improver, k=1):
+    def fake_step(harness, task_id, lessons, improver, k=1, known=None):
         gold = loop.TASKS[task_id]["gold"]
 
         return {
@@ -245,7 +245,7 @@ def test_main_sizes_the_run_and_prints_a_score(monkeypatch, tmp_path, capsys):
 def test_menu_narrows_what_the_improvers_can_enable(monkeypatch, tmp_path):
     offered: list[set[str]] = []
 
-    def fake_step(harness, task_id, lessons, improver, k=1):
+    def fake_step(harness, task_id, lessons, improver, k=1, known=None):
         offered.append(set(loop.TOOL_MENU))
 
         return {
@@ -281,3 +281,72 @@ def test_menu_narrows_what_the_improvers_can_enable(monkeypatch, tmp_path):
 def test_menu_rejects_a_set_the_base_harness_cannot_run(menu):
     with pytest.raises(SystemExit):
         loop.main(["--lm", "m", "--menu", menu])
+
+
+def test_the_reflector_is_shown_the_lessons_the_library_already_holds(
+    monkeypatch, tmp_path
+):
+    """Without them it rewrote one lesson six ways across six tasks."""
+    seen: list[list[str]] = []
+
+    def fake_step(harness, task_id, lessons, improver, k=1, known=None):
+        seen.append(list(known or []))
+
+        return {
+            "base_answer": None,
+            "delivered": None,
+            "adopted_label": "base",
+            "adopted": harness,
+            "lesson": f"When {task_id} repeats rows, dedupe first.",
+        }
+
+    monkeypatch.setattr(loop, "h2_step", fake_step)
+    monkeypatch.setattr(dspy, "LM", lambda model, **kwargs: None)
+
+    loop.main(["--lm", "m", "--library", str(tmp_path / "lib.json")])
+
+    assert [len(known) for known in seen] == [0, 1, 2]
+    assert seen[2][0].startswith("When ledger-1"), "earliest lesson first"
+
+
+def test_a_lesson_repeated_verbatim_is_not_stored_again(monkeypatch, tmp_path):
+    def fake_step(harness, task_id, lessons, improver, k=1, known=None):
+        return {
+            "base_answer": None,
+            "delivered": None,
+            "adopted_label": "base",
+            "adopted": harness,
+            # differs only in case and spacing from the first task's lesson
+            "lesson": "When rows repeat, dedupe first."
+            if task_id == "ledger-1"
+            else "  when ROWS repeat,   dedupe first. ",
+        }
+
+    monkeypatch.setattr(loop, "h2_step", fake_step)
+    monkeypatch.setattr(dspy, "LM", lambda model, **kwargs: None)
+    path = tmp_path / "lib.json"
+
+    loop.main(["--lm", "m", "--library", str(path)])
+
+    stored = [entry["lesson"] for entry in json.loads(path.read_text())["entries"]]
+
+    assert stored == ["When rows repeat, dedupe first.", "", ""]
+
+
+def test_the_known_lessons_reach_the_reflect_call(monkeypatch, dummy):
+    """The one place a paraphrase can be judged is the reflector's own prompt."""
+    received: dict = {}
+    real_predict = dspy.Predict
+
+    class Spy(real_predict):
+        def __call__(self, **kwargs):
+            if "known" in kwargs:
+                received.update(kwargs)
+
+            return super().__call__(**kwargs)
+
+    monkeypatch.setattr(dspy, "Predict", Spy)
+
+    loop.h2_step(loop.BASE, "ledger-1", [], dummy, known=["When X, do Y."])
+
+    assert received["known"] == ["When X, do Y."]
