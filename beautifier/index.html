@@ -1,0 +1,415 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Beautifier — live makeup</title>
+<style>
+  body { margin:0; background:#0b0b0d; color:#eee; font:13px/1.4 system-ui,sans-serif;
+         display:flex; gap:18px; padding:16px; align-items:flex-start; justify-content:center }
+  canvas { transform:scaleX(-1); border-radius:12px; max-width:68vw; background:#000; display:block }
+  canvas.still { transform:none }
+  #left { display:flex; flex-direction:column; gap:10px; align-items:center }
+  #styles { display:flex; flex-wrap:wrap; gap:6px; justify-content:center; max-width:640px }
+  button { background:#1b1b20; color:#ddd; border:1px solid #333; border-radius:999px;
+           padding:6px 13px; cursor:pointer; font:inherit }
+  button[aria-pressed=true] { background:#eee; color:#111; border-color:#eee }
+  #panel { width:250px; display:flex; flex-direction:column; gap:3px }
+  .p { display:grid; grid-template-columns:14px 1fr 26px 62px; gap:7px; align-items:center;
+       padding:4px 6px; border-radius:7px; background:#14141a }
+  .p.off { opacity:.4 }
+  .p label { cursor:pointer; text-transform:capitalize; overflow:hidden }
+  input[type=color] { width:26px; height:19px; padding:0; border:1px solid #333;
+                      background:none; border-radius:4px; cursor:pointer }
+  input[type=range] { width:100%; margin:0 }
+  #msg { color:#888; min-height:1.2em; font-variant-numeric:tabular-nums }
+  h3 { margin:2px 0 4px; font-size:11px; letter-spacing:.09em; color:#777; text-transform:uppercase }
+</style>
+
+<div id="left">
+  <canvas id="c" width="960" height="720"></canvas>
+  <div id="styles"></div>
+  <div><label>overall <input id="amt" type="range" min="0" max="150" value="100"></label>
+       <button id="bare" title="or hold space">compare</button>
+       <button id="shot">save photo</button></div>
+  <div id="msg">loading model…</div>
+</div>
+<div id="panel"><h3>makeup</h3></div>
+
+<script type="module">
+import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs";
+
+// ---- MediaPipe FaceMesh index loops (478 landmarks) ----
+const OVAL   = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,
+                148,176,149,150,136,172,58,132,93,234,127,162,21,54,103,67,109];
+const LIP_OUT= [61,146,91,181,84,17,314,405,321,375,291,409,270,269,267,0,37,39,40,185];
+const LIP_IN = [78,95,88,178,87,14,317,402,318,324,308,415,310,311,312,13,82,81,80,191];
+const LIP_LO = [61,146,91,181,84,17,314,405,321,375,291,308,324,318,402,317,14,87,178,88,95,78];
+const EYE_L  = [33,7,163,144,145,153,154,155,133,173,157,158,159,160,161,246];
+const EYE_R  = [362,382,381,380,374,373,390,249,263,466,388,387,386,385,384,398];
+const LID_L  = [33,246,161,160,159,158,157,173,133];
+const LID_R  = [362,398,384,385,386,387,388,466,263];
+const LASH_LO_L = [33,7,163,144,145,153,154,155,133];
+const LASH_LO_R = [362,382,381,380,374,373,390,249,263];
+const BROW_L = [70,63,105,66,107,55,65,52,53,46];
+const BROW_R = [336,296,334,293,300,276,283,282,295,285];
+const CONT_L = [127,234,93,132,58];
+const CONT_R = [356,454,323,361,288];
+const NOSE   = [168,197,5,4];
+const APPLE  = [50,280];       // apple of cheek — blush
+const BONE   = [117,346];      // cheekbone — highlighter
+const CHIN   = 199, BOW = 0, LIP_MID = 17;
+
+const c = document.getElementById("c"), ctx = c.getContext("2d");
+const msg = document.getElementById("msg"), amt = document.getElementById("amt");
+let pts = null;   // current face, set per frame so draw fns stay one-liners
+
+const X = i => pts[i].x * c.width, Y = i => pts[i].y * c.height;
+const path = idx => { ctx.beginPath();
+  idx.forEach((i,n) => n ? ctx.lineTo(X(i),Y(i)) : ctx.moveTo(X(i),Y(i))); ctx.closePath(); };
+const blob = (i, r, col, stop="rgba(255,255,255,0)") => {
+  const g = ctx.createRadialGradient(X(i),Y(i),0, X(i),Y(i),r);
+  g.addColorStop(0,col); g.addColorStop(1,stop);
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(X(i),Y(i),r,0,7); ctx.fill(); };
+const H = () => c.height;
+
+// ---- one entry per product. Order here is the paint order. ----
+// draw(col, a) runs inside its own save/restore with globalAlpha already set.
+const PRODUCTS = {
+  skin: { def:["#d9a88a",.45], label:"skin / base", draw(col,a) {
+    ovalPath(); [EYE_L,EYE_R,BROW_L,BROW_R,LIP_OUT].forEach(p => path2(p));
+    ctx.clip("evenodd");
+    ctx.filter = `blur(${H()*.012}px)`; ctx.globalAlpha = a*.85;
+    ctx.drawImage(video,0,0,c.width,c.height);        // blurred self-composite = smoothing
+    ctx.filter = "none"; ctx.globalCompositeOperation = "soft-light";
+    ctx.globalAlpha = a*.5; ctx.fillStyle = col; ctx.fillRect(0,0,c.width,c.height); } },
+
+  contour: { def:["#8a5c43",.3], draw(col,a) {
+    ctx.filter = `blur(${H()*.025}px)`; ctx.globalCompositeOperation = "multiply";
+    ctx.strokeStyle = col; ctx.lineWidth = H()*.045; ctx.lineCap = "round";
+    [CONT_L,CONT_R].forEach(p => { open(p); ctx.stroke(); }); } },
+
+  blush: { def:["#e08f86",.22], draw(col,a) {
+    ctx.filter = `blur(${H()*.028}px)`;
+    APPLE.forEach(i => blob(i, H()*.075, col)); } },
+
+  highlighter: { def:["#fff4e2",.3], draw(col,a) {
+    ctx.filter = `blur(${H()*.018}px)`; ctx.globalCompositeOperation = "screen";
+    BONE.forEach(i => blob(i, H()*.055, col));
+    blob(CHIN, H()*.035, col); blob(BOW, H()*.02, col);
+    ctx.lineWidth = H()*.012; ctx.lineCap = "round"; ctx.strokeStyle = col;
+    ctx.globalAlpha = a*.7; open(NOSE); ctx.stroke(); } },
+
+  eyeshadow: { def:["#8a6a60",.35], draw(col,a) {
+    // pigments stay source-over: multiply only darkens, so gold/pastel shades vanish
+    ctx.filter = `blur(${H()*.011}px)`;
+    ctx.strokeStyle = col; ctx.lineWidth = H()*.026; ctx.lineCap = "round";
+    lidBand(LID_L, EYE_L, H()*.017); ctx.stroke();
+    lidBand(LID_R, EYE_R, H()*.017); ctx.stroke(); } },
+
+  eyeliner: { def:["#241a18",.6], draw(col,a) {
+    ctx.filter = "blur(1.2px)"; ctx.strokeStyle = col; ctx.lineCap = "round";
+    ctx.lineWidth = H()*.005; [LID_L,LID_R].forEach(p => { open(p); ctx.stroke(); }); } },
+
+  mascara: { def:["#140e0e",.6], draw(col,a) {
+    ctx.filter = `blur(${H()*.003}px)`; ctx.strokeStyle = col; ctx.lineCap = "round";
+    ctx.lineWidth = H()*.011; [LID_L,LID_R].forEach(p => { open(p); ctx.stroke(); });
+    ctx.globalAlpha = a*.45; ctx.lineWidth = H()*.006;
+    [LASH_LO_L,LASH_LO_R].forEach(p => { open(p); ctx.stroke(); }); } },
+
+  brows: { def:["#3d2a20",.4], draw(col,a) {
+    ctx.filter = `blur(${H()*.006}px)`; ctx.globalCompositeOperation = "multiply";
+    ctx.fillStyle = col; [BROW_L,BROW_R].forEach(p => { path(p); ctx.fill(); }); } },
+
+  lipstick: { def:["#b4625e",.45], draw(col,a) {
+    ctx.filter = "blur(2.2px)";
+    ctx.fillStyle = col; ctx.beginPath();
+    path2(LIP_OUT); path2(LIP_IN); ctx.fill("evenodd"); } },   // ring: teeth stay clean
+
+  gloss: { def:["#ffffff",.35], draw(col,a) {
+    path(LIP_LO); ctx.clip();
+    ctx.filter = `blur(${H()*.008}px)`; ctx.globalCompositeOperation = "screen";
+    blob(LIP_MID, H()*.022, col); } },
+
+  hair: { def:["#c2443a",.45], label:"hair color", global:true, draw(col,a) {
+    if (!maskCan.width) return;
+    tintCan.width = maskCan.width; tintCan.height = maskCan.height;   // also clears
+    tintCtx.fillStyle = col; tintCtx.fillRect(0,0,tintCan.width,tintCan.height);
+    tintCtx.globalCompositeOperation = "destination-in";
+    tintCtx.drawImage(maskCan,0,0);
+    tintCtx.globalCompositeOperation = "source-over";
+    ctx.filter = `blur(${H()*.004}px)`;                // soften 256px mask edge
+    ctx.globalCompositeOperation = "color";            // swap hue/sat, keep strands
+    ctx.drawImage(tintCan,0,0,c.width,c.height);
+    ctx.globalAlpha = a*.35; ctx.globalCompositeOperation = "multiply";
+    ctx.drawImage(tintCan,0,0,c.width,c.height);       // a little depth
+  } },
+};
+
+// ---- hair segmentation (ML model #2), loaded lazily on first use ----
+const maskCan = document.createElement("canvas"), maskCtx = maskCan.getContext("2d");
+const tintCan = document.createElement("canvas"), tintCtx = tintCan.getContext("2d");
+let seg = null, segLoading = false;
+function ensureSeg() {
+  if (seg || segLoading) return; segLoading = true;
+  ImageSegmenter.createFromOptions(vision, {
+    baseOptions: { modelAssetPath:
+      "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite",
+      delegate: "GPU" },
+    runningMode: "VIDEO", outputCategoryMask: true, outputConfidenceMasks: false,
+  }).then(s => seg = s).catch(e => { msg.textContent = `hair model failed: ${e.message}`; });
+}
+function buildMask(res) {
+  const m = res.categoryMask, w = m.width, h = m.height, arr = m.getAsUint8Array();
+  if (maskCan.width !== w) { maskCan.width = w; maskCan.height = h; }
+  const img = maskCtx.createImageData(w,h);
+  for (let i = 0; i < arr.length; i++)
+    if (arr[i] === 1) img.data[i*4+3] = img.data[i*4] = img.data[i*4+1] = img.data[i*4+2] = 255; // 1 = hair
+  maskCtx.putImageData(img,0,0);
+  m.close();
+}
+
+// subpath helpers: path2 adds without beginPath (for evenodd holes), open leaves it unclosed
+function path2(idx) { idx.forEach((i,n) => n ? ctx.lineTo(X(i),Y(i)) : ctx.moveTo(X(i),Y(i)));
+  ctx.closePath(); }
+function open(idx) { ctx.beginPath();
+  idx.forEach((i,n) => n ? ctx.lineTo(X(i),Y(i)) : ctx.moveTo(X(i),Y(i))); }
+
+// MediaPipe's mesh stops just above the brows, so OVAL has no forehead at all.
+// Extrapolate the upper arc along the face's own up-axis (so it survives head tilt),
+// tapering to nothing at the brow line so the cheeks and jaw are untouched.
+// shortcut: a fixed lift bleeds onto hair that falls over the forehead; subtract the
+// hair segmentation mask here if that ever becomes visible at real opacities
+const FOREHEAD_LIFT = .16;
+function ovalPath(lift = FOREHEAD_LIFT) {
+  const cx = X(152), cy = Y(152);                    // chin
+  let ux = X(10) - cx, uy = Y(10) - cy;              // chin -> top of mesh = face "up"
+  const h = Math.hypot(ux, uy) || 1; ux /= h; uy /= h;
+  const proj = i => (X(i) - cx) * ux + (Y(i) - cy) * uy;
+  const brow = Math.max(proj(105), proj(334));
+  const span = Math.max(1e-6, h - brow);
+  ctx.beginPath();
+  OVAL.forEach((i, n) => {
+    const t = Math.max(0, (proj(i) - brow) / span);  // 0 at brow, 1 at mesh top
+    const d = lift * h * t;
+    const x = X(i) + ux * d, y = Y(i) + uy * d;
+    n ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+  });
+  ctx.closePath();
+}
+
+// Stroking the lash line centres the band on the eye, so half of it lands on the
+// eyeball. Push each lid point away from the eye centre to sit it on the lid instead.
+function lidBand(lid, ring, push) {
+  let cx = 0, cy = 0;
+  for (const i of ring) { cx += X(i); cy += Y(i); }
+  cx /= ring.length; cy /= ring.length;
+  ctx.beginPath();
+  lid.forEach((i,n) => {
+    const dx = X(i) - cx, dy = Y(i) - cy, m = Math.hypot(dx,dy) || 1;
+    const x = X(i) + dx/m*push, y = Y(i) + dy/m*push;
+    n ? ctx.lineTo(x,y) : ctx.moveTo(x,y);
+  });
+}
+
+// ---- a style is a grade + the products it turns on. New style = one row. ----
+const STYLES = {
+  natural:  { grade:"saturate(1.05) contrast(1.03)",
+    p:{ skin:["#dcae90",.4], blush:["#e09289",.2], highlighter:["#fff4e2",.22],
+        eyeshadow:["#9a7568",.18], eyeliner:["#3f2f2a",.3], mascara:["#1a1212",.45],
+        brows:["#4a3326",.3], lipstick:["#bd6f66",.3] } },
+  noir:     { grade:"grayscale(1) contrast(1.35) brightness(.95)",
+    p:{ skin:["#cccccc",.5], contour:["#555",.35], eyeshadow:["#1a1a1e",.45],
+        eyeliner:["#000",.8], mascara:["#000",.8], brows:["#111",.5], lipstick:["#2a2226",.55] } },
+  cyberpunk:{ grade:"saturate(1.5) contrast(1.2) hue-rotate(-18deg)",
+    p:{ skin:["#c9d8ff",.4], hair:["#7b2bff",.5], eyeshadow:["#18e0ff",.45], eyeliner:["#7b2bff",.65],
+        mascara:["#2b0a3d",.6], highlighter:["#aefcff",.4], blush:["#ff2bd1",.16],
+        lipstick:["#ff2bd1",.5], gloss:["#ffffff",.5], brows:["#2a1030",.35] } },
+  golden:   { grade:"sepia(.3) saturate(1.3) contrast(1.05) brightness(1.06)",
+    p:{ skin:["#e8b584",.45], contour:["#9a5f38",.3], blush:["#e0803f",.24],
+        highlighter:["#fff0cf",.38], eyeshadow:["#a8703c",.32], mascara:["#2a1a10",.5],
+        brows:["#5a3a22",.35], lipstick:["#c2663a",.38], gloss:["#fff",.3] } },
+  kbeauty:  { grade:"brightness(1.1) saturate(.95) contrast(.95)",
+    p:{ skin:["#ffe2d4",.6], blush:["#ff9aa0",.26], highlighter:["#fff8f0",.4],
+        eyeshadow:["#d9a39a",.16], eyeliner:["#6b4a42",.22], mascara:["#2b1d1a",.4],
+        brows:["#6b4a35",.28], lipstick:["#f26b6b",.3], gloss:["#ffffff",.45] } },
+  vampire:  { grade:"saturate(.7) contrast(1.25) brightness(.9) hue-rotate(10deg)",
+    p:{ skin:["#cfd6e0",.55], contour:["#4a3040",.4], eyeshadow:["#3a2030",.55],
+        eyeliner:["#120a0c",.75], mascara:["#0a0608",.75], brows:["#1a1014",.45],
+        lipstick:["#7c0a16",.6] } },
+  y2k:      { grade:"brightness(1.12) saturate(1.1) contrast(.92)",
+    p:{ skin:["#f0e4ff",.5], eyeshadow:["#9fd8ff",.5], eyeliner:["#cfe8ff",.4],
+        mascara:["#1a1a2e",.5], highlighter:["#ffffff",.45], blush:["#ffc2d6",.22],
+        lipstick:["#e8c6cf",.4], gloss:["#ffffff",.6], brows:["#6b5a4a",.22] } },
+  bollywood:{ grade:"saturate(1.45) contrast(1.12)",
+    p:{ skin:["#e0a877",.45], contour:["#7a4522",.35], eyeshadow:["#d4a017",.48],
+        eyeliner:["#140d08",.8], mascara:["#000",.75], highlighter:["#ffe9a8",.4],
+        blush:["#c45a4a",.22], brows:["#2a1a10",.5], lipstick:["#c2102e",.55],
+        gloss:["#fff",.35] } },
+};
+
+// ---- self-check: style keys resolve to real products, indices in range ----
+(() => {
+  for (const [n,s] of Object.entries(STYLES))
+    for (const k of Object.keys(s.p))
+      if (!PRODUCTS[k]) throw new Error(`style ${n}: unknown product ${k}`);
+  const all = [...OVAL,...LIP_OUT,...LIP_IN,...LIP_LO,...EYE_L,...EYE_R,...LID_L,...LID_R,
+    ...LASH_LO_L,...LASH_LO_R,...BROW_L,...BROW_R,...CONT_L,...CONT_R,...NOSE,...APPLE,
+    ...BONE, CHIN, BOW, LIP_MID];
+  for (const i of all)
+    if (!Number.isInteger(i) || i < 0 || i > 477) throw new Error(`bad landmark index ${i}`);
+  if (Object.values(PRODUCTS).some(p => typeof p.draw !== "function"))
+    throw new Error("product missing draw()");
+})();
+
+// ---- state: per-product on/color/alpha, seeded from the chosen style ----
+const live = {};
+let style = "natural", grade = STYLES.natural.grade;
+
+function selectStyle(name) {
+  style = name; grade = STYLES[name].grade;
+  for (const k of Object.keys(PRODUCTS)) {
+    const v = STYLES[name].p[k];
+    live[k] = { on: !!v, col: (v || PRODUCTS[k].def)[0], a: (v || PRODUCTS[k].def)[1] };
+  }
+  syncUI();
+}
+
+const panel = document.getElementById("panel"), rows = {};
+for (const [k,prod] of Object.entries(PRODUCTS)) {
+  const row = document.createElement("div"); row.className = "p";
+  row.innerHTML = `<input type="checkbox"><label>${prod.label || k}</label>
+    <input type="color"><input type="range" min="0" max="100">`;
+  const [chk,lab,col,rng] = row.children;
+  lab.onclick = () => chk.click();
+  chk.onchange = () => { live[k].on = chk.checked; row.classList.toggle("off", !chk.checked); };
+  col.oninput  = () => { live[k].col = col.value; live[k].on = chk.checked = true;
+                         row.classList.remove("off"); };
+  rng.oninput  = () => { live[k].a = rng.value/100; live[k].on = chk.checked = true;
+                         row.classList.remove("off"); };
+  rows[k] = { chk, col, rng, row }; panel.append(row);
+}
+function syncUI() {
+  for (const [k,r] of Object.entries(rows)) {
+    r.chk.checked = live[k].on; r.col.value = live[k].col;
+    r.rng.value = Math.round(live[k].a*100); r.row.classList.toggle("off", !live[k].on);
+  }
+  document.querySelectorAll("#styles button").forEach(b => b.ariaPressed = b.textContent === style);
+}
+for (const name of Object.keys(STYLES)) {
+  const b = document.createElement("button");
+  b.textContent = name; b.onclick = () => selectStyle(name);
+  document.getElementById("styles").append(b);
+}
+document.getElementById("shot").onclick = () => {
+  const o = document.createElement("canvas");            // canvas is CSS-mirrored for
+  o.width = c.width; o.height = c.height;                // preview; mirror the save too
+  const x = o.getContext("2d");                          // so it matches what you saw
+  if (!c.classList.contains("still")) { x.translate(c.width, 0); x.scale(-1, 1); }
+  x.drawImage(c, 0, 0);
+  const a = document.createElement("a");
+  a.download = `beautifier-${style}.png`; a.href = o.toDataURL("image/png"); a.click();
+};
+
+let bare = false;   // hold space / click to see the unmodified face
+const bareBtn = document.getElementById("bare");
+const setBare = v => { bare = v; bareBtn.ariaPressed = v; };
+bareBtn.onclick = () => setBare(!bare);
+addEventListener("keydown", e => { if (e.code === "Space") { e.preventDefault(); setBare(true); } });
+addEventListener("keyup",   e => { if (e.code === "Space") setBare(false); });
+selectStyle("natural");
+
+// Raw landmarks jitter ~1-2px frame to frame, which makes makeup shimmer.
+// Adaptive EMA: still face → heavy smoothing, moving face → follow (avoids lag).
+const smoothed = [];
+function stabilize(raw, slot) {
+  const prev = smoothed[slot];
+  if (!prev || prev.length !== raw.length)
+    return smoothed[slot] = raw.map(p => ({ x:p.x, y:p.y, z:p.z }));
+  for (let i = 0; i < raw.length; i++) {
+    const q = prev[i], d = Math.hypot(raw[i].x - q.x, raw[i].y - q.y);
+    const a = Math.min(1, .22 + d * 30);
+    q.x += (raw[i].x - q.x) * a; q.y += (raw[i].y - q.y) * a; q.z += (raw[i].z - q.z) * a;
+  }
+  return prev;
+}
+(() => {   // must converge on a held target without overshooting it
+  const tgt = [{ x:.5, y:.5, z:0 }];
+  stabilize([{ x:0, y:0, z:0 }], 9);
+  for (let i = 0; i < 200; i++) stabilize(tgt, 9);
+  const g = smoothed[9][0];
+  if (Math.hypot(g.x - .5, g.y - .5) > 1e-3) throw new Error("stabilize does not converge");
+  if (g.x > .5 + 1e-9 || g.y > .5 + 1e-9) throw new Error("stabilize overshoots");
+  smoothed[9] = null;
+})();
+
+// face products run once per face (pts set); global products run once per frame
+function paint(k, globals) {
+  for (const [key,prod] of Object.entries(PRODUCTS)) {
+    const s = live[key];
+    if (!s.on || s.a <= 0 || !!prod.global !== globals) continue;
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, s.a * k);
+    prod.draw(s.col, Math.min(1, s.a * k));
+    ctx.restore();
+  }
+}
+
+// ---- camera + loop ----
+const vision = await FilesetResolver.forVisionTasks(
+  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm");
+const lm = await FaceLandmarker.createFromOptions(vision, {
+  baseOptions: { modelAssetPath:
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+    delegate: "GPU" },
+  runningMode: "VIDEO", numFaces: 2,
+  minFaceDetectionConfidence: .4,   // catch faces in poor light
+  minFacePresenceConfidence: .5,
+  minTrackingConfidence: .6,        // prefer tracking over re-detecting: steadier landmarks
+});
+
+// ?photo=<url> runs the whole pipeline on a still instead of the camera
+const photo = new URLSearchParams(location.search).get("photo");
+let video;
+if (photo) {
+  video = new Image(); video.crossOrigin = "anonymous"; video.src = photo;
+  await video.decode().catch(e => { msg.textContent = `photo failed: ${e.message}`; throw e; });
+  c.classList.add("still");            // a photo is already the right way round
+} else {
+  video = document.createElement("video");
+  video.playsInline = video.muted = true;
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia(
+      { video: { width: 960, height: 720, facingMode: "user" } });
+    await video.play();
+  } catch (e) { msg.textContent = `camera unavailable: ${e.message}`; throw e; }
+}
+
+c.width = video.videoWidth || video.naturalWidth;
+c.height = video.videoHeight || video.naturalHeight;
+let last = -1, fps = 0, prevFrame = 0, ts = 0, frame = 0;
+(function loop() {
+  if (photo || video.currentTime !== last) {   // stills re-render so sliders stay live
+    last = video.currentTime;
+    const now = performance.now();
+    ts = Math.max(ts + 1, Math.round(now));   // MediaPipe requires strictly increasing
+    ctx.filter = grade;                 // unsupported → ungraded, makeup still works
+    ctx.drawImage(video,0,0,c.width,c.height);
+    ctx.filter = "none";
+    const faces = lm.detectForVideo(video, ts).faceLandmarks;
+    const k = bare ? 0 : amt.value/100;
+    // hair moves slowly and the segmenter is the expensive model — mask persists between runs
+    if (live.hair.on) ensureSeg();            // 16MB model, only fetched if hair is used
+    if (seg && live.hair.on && frame++ % 3 === 0) buildMask(seg.segmentForVideo(video, ts));
+    if (k > 0) {
+      pts = null; paint(k, true);
+      for (let i = 0; i < faces.length; i++) { pts = stabilize(faces[i], i); paint(k, false); }
+    }
+    if (prevFrame) fps = fps ? fps*.9 + (1000/(now-prevFrame))*.1 : 1000/(now-prevFrame);
+    prevFrame = now;
+    msg.textContent = faces.length
+      ? `${faces.length} face${faces.length>1?"s":""} · ${style}`
+        + `${bare ? " · bare" : ""} · ${fps.toFixed(0)} fps`
+      : "no face detected";
+  }
+  requestAnimationFrame(loop);
+})();
+</script>
