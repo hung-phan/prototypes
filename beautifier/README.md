@@ -1,0 +1,96 @@
+# beautifier
+
+Real-time makeup and hair colour on a webcam, entirely in the browser. MediaPipe's
+FaceLandmarker (478 landmarks) tracks the face; the makeup is drawn on a canvas over the
+video. Frames never leave the browser - there is no backend and no account.
+
+The whole app is `index.html`, with no build step.
+
+## Run it
+
+The camera needs a secure context, so the page has to be served - opening the file
+directly gives a black box. Serve on loopback only:
+
+```sh
+npm run serve        # python3 -m http.server 8777 --bind 127.0.0.1
+```
+
+Open <http://127.0.0.1:8777> and allow the camera. On a remote devbox, reach it from the
+machine with the webcam through a tunnel rather than binding wider:
+
+```sh
+ssh -L 8777:127.0.0.1:8777 <devbox>
+```
+
+No camera? `?photo=/fixtures/face1.jpg` runs the full pipeline on a still image.
+
+The first load pulls about 4 MB of face model from Google's CDN, and turning hair colour
+on pulls a further 16 MB segmenter, so it needs internet. Chrome works best; Safari older
+than 18 skips the colour grade.
+
+## Using it
+
+- **Style buttons** apply a whole look. **Compare**, or holding space, shows the bare face.
+- The right-hand panel is every product on its own: tick to toggle, click the swatch to
+  recolour, drag for strength.
+- **Overall** scales the whole look at once. **Save photo** downloads a PNG, mirrored to
+  match the preview.
+
+## How it is built
+
+`PRODUCTS` is a table, one entry per product with a `draw()`, painted in table order:
+skin/base (blur smoothing plus a soft-light tint), contour, blush, highlighter,
+eyeshadow, eyeliner, mascara, brows, lipstick (an even-odd ring, so the teeth stay
+clean), gloss, and hair colour.
+
+Hair uses a second model, the `selfie_multiclass_256x256` segmenter. It loads only the
+first time hair is turned on, runs every third frame, and tints with the `color` blend
+so the strands survive.
+
+`STYLES` is eight presets - natural, noir, cyberpunk, golden, kbeauty, vampire, y2k,
+bollywood. Each is a CSS colour grade plus a `[color, alpha]` per product. A new style
+is one row.
+
+Decisions that look odd and are deliberate:
+
+- **Landmarks are smoothed adaptively.** Raw landmarks jitter a pixel or two a frame,
+  which makes makeup shimmer. `stabilize()` smooths hard when the face is still and
+  follows quickly when it moves, so there is no lag.
+- **Pigments paint `source-over`, not `multiply`.** Multiply only darkens, so gold and
+  pastel shades disappeared.
+- **Eyeshadow is pushed onto the lid.** Stroking the lash line centred the band on the
+  eye, covering the eyeball; `lidBand()` moves it off the lash line.
+- **The face oval is extended upward.** MediaPipe's mesh stops at the brows, so
+  `ovalPath()` lifts the oval along the face's own up-axis - so it survives head tilt -
+  and tapers to nothing at the brow line.
+- **Timestamps are forced to increase strictly**, which MediaPipe requires.
+
+## Checking it
+
+The fixtures are StyleGAN2 synthetic faces, not real people - each carries the
+generator's watermark. With the folder served (`npm run serve`):
+
+```sh
+npm install && npx playwright install chromium
+npm run shot           # all 8 styles on face1; fails on any page error
+FACE=face2 npm run shot
+npm run diag           # each product alone at full strength; fails on a no-op
+npm run probe -- 4     # paints one product bright green to show where it lands
+```
+
+CI runs `shot` on both faces and `diag` on every change.
+
+Verified headless: all eight styles render on both fixtures with no page errors,
+including the 3/4 view, and every product changes pixels when used alone - from 0.12%
+for gloss to 28.6% for skin. **Not verified:** a real webcam, and real frame rates -
+headless CPU gives 2-4 fps, which means nothing.
+
+## Open
+
+- On the 3/4 view, the far cheek shows a hard vertical edge near the face outline,
+  where blush and skin smoothing stop.
+- The forehead extension can bleed onto hair that falls over it; subtracting the hair
+  mask there would fix that.
+- The models load from CDNs; vendoring them would let it run offline.
+- Two fixture faces is thin coverage. More face shapes and skin tones would test
+  placement and the skin tint properly.
