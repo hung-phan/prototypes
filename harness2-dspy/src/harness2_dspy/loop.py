@@ -22,17 +22,21 @@ import dspy
 # ---------------------------------------- toy tasks: ledgers with duplicate rows
 
 
-def make_ledger(seed: int) -> str:
+def make_ledger(seed: int, unique: int = 18) -> str:
     rng = random.Random(seed)
     rows: list[dict[str, Any]] = [
         {"txn_id": f"T{seed}{i:02d}", "amount": round(rng.uniform(-300, 900), 2)}
-        for i in range(18)
+        for i in range(unique)
     ]
     # the bank feed exports some rows twice. Duplicates of both signs, or a refunds or
     # charges question can be answered right without deduplicating at all
     positives = [r for r in rows if r["amount"] > 0]
     negatives = [r for r in rows if r["amount"] < 0]
-    rows += rng.sample(positives, 3) + rng.sample(negatives, 2)
+    duplicated = max(5, unique // 4)
+    from_negatives = max(2, duplicated * 2 // 5)
+    rows += rng.sample(positives, duplicated - from_negatives) + rng.sample(
+        negatives, from_negatives
+    )
     rng.shuffle(rows)
     out = io.StringIO()
     writer = csv.DictWriter(out, fieldnames=["txn_id", "amount"])
@@ -79,15 +83,27 @@ QUESTIONS = [
     ("Total of refunds (negative amounts). Each txn_id counts once.", "negative"),
     ("Total of charges (positive amounts). Each txn_id counts once.", "positive"),
 ]
-TASKS: dict[str, Task] = {
-    f"ledger-{i}": {
-        "question": question,
-        "sign": sign,
-        "ledger": make_ledger(i),
-        "gold": _total(make_ledger(i), sign),
-    }
-    for i, (question, sign) in enumerate(QUESTIONS, start=1)
-}
+
+
+def build_tasks(count: int = len(QUESTIONS), unique: int = 18) -> dict[str, Task]:
+    """``count`` ledgers cycling through the three questions, ``unique`` rows each."""
+    tasks: dict[str, Task] = {}
+
+    for i in range(1, count + 1):
+        question, sign = QUESTIONS[(i - 1) % len(QUESTIONS)]
+        ledger = make_ledger(i, unique)
+        tasks[f"ledger-{i}"] = {
+            "question": question,
+            "sign": sign,
+            "ledger": ledger,
+            "gold": _total(ledger, sign),
+        }
+
+    return tasks
+
+
+# module-level because the tools look tasks up by id; main() refills it in place
+TASKS: dict[str, Task] = build_tasks()
 
 # ------------------------- vetted tool menu: improvers enable these, never write code
 
@@ -119,7 +135,9 @@ def count_duplicates(task_id: str) -> str:
     return f"{len(duplicated)} duplicated txn_ids: {duplicated}"
 
 
-TOOL_MENU = {f.__name__: f for f in (read_ledger, sum_amounts, count_duplicates)}
+ALL_TOOLS = {f.__name__: f for f in (read_ledger, sum_amounts, count_duplicates)}
+# module-level like TASKS; main() narrows it in place for --menu
+TOOL_MENU = dict(ALL_TOOLS)
 BASE = {"instructions": "Answer the question about the ledger.", "tools": ["read_ledger"]}
 
 # ------------------------------------------------------------------------ the agent
@@ -327,7 +345,28 @@ def main(argv: list[str] | None = None) -> None:
     )
     parser.add_argument("--k", type=int, default=1, help="base rollouts per task")
     parser.add_argument("--library", default="library/accounting.json")
+    parser.add_argument(
+        "--tasks", type=int, default=len(QUESTIONS), help="ledgers to run"
+    )
+    parser.add_argument("--rows", type=int, default=18, help="unique rows per ledger")
+    parser.add_argument(
+        "--menu",
+        default=",".join(ALL_TOOLS),
+        help="comma-separated tools the improvers may enable; read_ledger is required",
+    )
     args = parser.parse_args(argv)
+
+    menu = [name.strip() for name in args.menu.split(",") if name.strip()]
+    unknown = sorted(set(menu) - set(ALL_TOOLS))
+
+    if unknown or "read_ledger" not in menu:
+        parser.error(f"--menu needs read_ledger and only tools from {sorted(ALL_TOOLS)}")
+
+    TOOL_MENU.clear()
+    TOOL_MENU.update({name: ALL_TOOLS[name] for name in menu})
+
+    TASKS.clear()
+    TASKS.update(build_tasks(args.tasks, args.rows))
 
     # None is not sent: current Bedrock Claude models reject any temperature but 1
     dspy.configure(lm=dspy.LM(args.lm, temperature=None))
@@ -337,6 +376,8 @@ def main(argv: list[str] | None = None) -> None:
     library = (
         json.loads(library_path.read_text()) if library_path.exists() else {"entries": []}
     )
+
+    scores = {"base": 0, "delivered": 0}
 
     for task_id, task in TASKS.items():
         # each task starts from BASE, as in Harness2: an earlier adopted harness is an
@@ -356,6 +397,13 @@ def main(argv: list[str] | None = None) -> None:
             f"adopted={result['adopted_label']}"
         )
         print(f"  harness: {result['adopted']}\n  lesson: {result['lesson'] or '-'}")
+        scores["base"] += base_ok == "ok"
+        scores["delivered"] += delivered_ok == "ok"
+
+    print(
+        f"\nbase {scores['base']}/{len(TASKS)} correct, "
+        f"delivered {scores['delivered']}/{len(TASKS)} correct"
+    )
 
 
 if __name__ == "__main__":
