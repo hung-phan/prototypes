@@ -88,7 +88,7 @@ CI runs `shot` on both faces and `diag` on every change.
 
 Verified headless: all eight styles render on both fixtures with no page errors,
 including the 3/4 view, and every product changes pixels when used alone - from 0.12%
-for gloss to 28.6% for skin. **Not verified:** a real webcam, and real frame rates -
+for gloss to 30.8% for skin. **Not verified:** a real webcam, and real frame rates -
 headless CPU gives 2-4 fps, which means nothing. The feathered skin costs an extra
 full-frame offscreen copy per face per frame; whether that matters is a webcam
 question.
