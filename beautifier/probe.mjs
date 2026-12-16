@@ -21,7 +21,7 @@ await page.$$eval("#panel .p input[type=color]", (els, k) => {
 await page.$$eval("#panel .p input[type=range]", (els, k) => {
   els[k].value = 100; els[k].dispatchEvent(new Event("input"));
 }, idx);
-await page.waitForTimeout(1200);
+await page.waitForTimeout(+(process.env.WAIT || 1200));
 
 const png = await page.evaluate(() => document.getElementById("c")
   .toDataURL("image/png").slice("data:image/png;base64,".length));

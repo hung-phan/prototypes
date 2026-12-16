@@ -24,8 +24,9 @@ ssh -L 8777:127.0.0.1:8777 <devbox>
 
 No camera? `?photo=/fixtures/face1.jpg` runs the full pipeline on a still image.
 
-The first load pulls about 4 MB of face model from Google's CDN, and turning hair colour
-on pulls a further 16 MB segmenter, so it needs internet. Chrome works best; Safari older
+The first load pulls about 4 MB of face model from Google's CDN, then a 16 MB hair
+segmenter in the background, so it needs internet. Makeup appears as soon as the face
+model is ready; the segmenter only sharpens the skin at the hairline once it lands. Chrome works best; Safari older
 than 18 skips the colour grade.
 
 ## Using it
@@ -43,9 +44,9 @@ skin/base (blur smoothing plus a soft-light tint), contour, blush, highlighter,
 eyeshadow, eyeliner, mascara, brows, lipstick (an even-odd ring, so the teeth stay
 clean), gloss, and hair colour.
 
-Hair uses a second model, the `selfie_multiclass_256x256` segmenter. It loads only the
-first time hair is turned on, runs every third frame, and tints with the `color` blend
-so the strands survive.
+Hair uses a second model, the `selfie_multiclass_256x256` segmenter. It loads in the
+background the first time hair colour or skin/base is on - which is every style -
+runs every third frame, and tints with the `color` blend so the strands survive.
 
 `STYLES` is eight presets - natural, noir, cyberpunk, golden, kbeauty, vampire, y2k,
 bollywood. Each is a CSS colour grade plus a `[color, alpha]` per product. A new style
@@ -68,6 +69,11 @@ Decisions that look odd and are deliberate:
   line down it. The effect is built offscreen and masked with a blurred face shape;
   the eye, brow and lip holes are cut with a much tighter blur, because the wide one
   half-fills them.
+- **Skin stays off the hair.** The forehead extension reaches past the hairline, and
+  13-14% of the pixels skin changed were fringe on both fixtures. The hair mask is cut
+  out of the skin effect, which brings that to about 3%; the rest is the soft edge of a
+  256-pixel mask scaled up. It is why skin now loads the segmenter too: 16 MB more on
+  first use, in exchange for not tinting anyone's fringe.
 - **Timestamps are forced to increase strictly**, which MediaPipe requires.
 
 ## Checking it
@@ -81,6 +87,7 @@ npm run shot           # all 8 styles on face1; fails on any page error
 FACE=face2 npm run shot
 npm run diag           # each product alone at full strength; fails on a no-op
 npm run probe -- 4     # paints one product bright green to show where it lands
+                       # (WAIT=17000 to let the hair mask load before a skin probe)
 npm run edge           # how hard the skin/base edge is, on the 3/4 view by default
 ```
 
@@ -88,15 +95,13 @@ CI runs `shot` on both faces and `diag` on every change.
 
 Verified headless: all eight styles render on both fixtures with no page errors,
 including the 3/4 view, and every product changes pixels when used alone - from 0.12%
-for gloss to 30.8% for skin. **Not verified:** a real webcam, and real frame rates -
+for gloss to about 29% for skin. **Not verified:** a real webcam, and real frame rates -
 headless CPU gives 2-4 fps, which means nothing. The feathered skin costs an extra
 full-frame offscreen copy per face per frame; whether that matters is a webcam
 question.
 
 ## Open
 
-- The forehead extension can bleed onto hair that falls over it; subtracting the hair
-  mask there would fix that.
 - The models load from CDNs; vendoring them would let it run offline.
 - Two fixture faces is thin coverage. More face shapes and skin tones would test
   placement and the skin tint properly.

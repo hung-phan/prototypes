@@ -22,9 +22,9 @@ console.log("status:", await page.textContent("#msg"));
 
 for (const s of styles) {
   await page.getByRole("button", { name: s, exact: true }).click();
-  if (s === "cyberpunk") {                       // wait out the 16MB hair segmenter
-    await page.waitForTimeout(15000);
-  }
+  // every style's skin uses the 16MB hair segmenter now; wait it out once, so each
+  // render below is the masked one a user sees rather than the first unmasked frame
+  if (s === styles[0]) await page.waitForTimeout(15000);
   await page.waitForTimeout(1500);               // let the landmark smoothing settle
   const png = await page.evaluate(() => {
     const c = document.getElementById("c");
