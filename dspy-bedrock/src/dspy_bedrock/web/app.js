@@ -404,7 +404,7 @@ function eventRow(entry) {
   const row = document.createElement("li");
 
   if (entry.type.startsWith("RUN_")) row.className = "run";
-  if (entry.type === "RUN_ERROR") row.className = "err";
+  if (entry.type === "RUN_ERROR" || entry.type === "INTERRUPTED") row.className = "err";
   if (entry.type === "LOCAL") row.className = "local";
 
   const at = document.createElement("span");
@@ -1179,7 +1179,7 @@ async function send(text) {
   const labels = new Map();
   const live = { refused: [], gated: [] };
 
-  const response = await fetch(demo.path, {
+  const request = () => fetch(demo.path, {
     method: "POST",
     headers: { "content-type": "application/json", accept: "text/event-stream" },
     body: JSON.stringify({
@@ -1193,49 +1193,86 @@ async function send(text) {
     }),
   });
 
-  if (!response.ok || !response.body) {
-    throw new Error(`the endpoint answered ${response.status}`);
-  }
-
-  const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let ended = false;
+  let reader;
 
-  for (;;) {
-    const { value, done } = await reader.read();
+  try {
+    const response = await request();
 
-    if (done) break;
+    if (!response.ok || !response.body) {
+      throw new Error(`the endpoint answered ${response.status}`);
+    }
 
-    buffer += decoder.decode(value, { stream: true });
+    reader = response.body.getReader();
+    await readEvents();
+  } catch (error) {
+    // after the run ended this is a rendering bug, not a dropped stream: let submit log it
+    if (ended) throw error;
 
-    const chunks = buffer.split("\n\n");
+    interrupted(body, stamp, `${error.name}: ${error.message}`);
 
-    buffer = chunks.pop() || "";
+    return;
+  }
 
-    for (const chunk of chunks) {
-      for (const line of chunk.split("\n")) {
-        if (!line.startsWith("data:")) continue;
+  // a fetch reader has no reconnect, so a dropped connection just ends the stream;
+  // without this the partial answer reads as if it were the whole one
+  if (!ended) interrupted(body, stamp, "the stream closed before the run finished");
 
-        const raw = line.slice(5).trim();
+  dropCaret();
 
-        if (!raw) continue;
+  async function readEvents() {
+    for (;;) {
+      const { value, done } = await reader.read();
 
-        let event;
+      if (done) break;
 
-        try {
-          event = JSON.parse(raw);
-        } catch {
-          continue;
-        }
+      buffer += decoder.decode(value, { stream: true });
 
-        if (event && typeof event === "object") {
-          consume(event, body, blocks, labels, stamp, live);
+      const chunks = buffer.split("\n\n");
+
+      buffer = chunks.pop() || "";
+
+      for (const chunk of chunks) {
+        for (const line of chunk.split("\n")) {
+          if (!line.startsWith("data:")) continue;
+
+          const raw = line.slice(5).trim();
+
+          if (!raw) continue;
+
+          let event;
+
+          try {
+            event = JSON.parse(raw);
+          } catch {
+            continue;
+          }
+
+          if (event && typeof event === "object") {
+            if (event.type === "RUN_FINISHED" || event.type === "RUN_ERROR") ended = true;
+
+            consume(event, body, blocks, labels, stamp, live);
+          }
         }
       }
     }
   }
+}
 
+function interrupted(body, stamp, reason) {
   dropCaret();
+
+  for (const node of [...body.querySelectorAll(".a2ui-waiting")]) node.remove();
+
+  const cut = document.createElement("p");
+
+  cut.className = "a2ui-refused";
+  cut.textContent = "Interrupted: the run ended before it finished, so this answer is incomplete.";
+  cut.title = reason;
+  body.appendChild(cut);
+  note("INTERRUPTED", reason, stamp());
 }
 
 function consume(event, body, blocks, labels, stamp, live) {
