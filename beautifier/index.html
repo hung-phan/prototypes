@@ -95,6 +95,11 @@ const PRODUCTS = {
     fxCtx.filter = `blur(${H()*.018}px)`; fxCtx.fill(face);
     fxCtx.globalCompositeOperation = "destination-out";
     fxCtx.filter = `blur(${H()*.003}px)`; fxCtx.fill(holes);
+    // the forehead extension reaches past the hairline, and about 13% of what skin
+    // changed was fringe; cut the hair out once the segmenter has produced a mask
+    if (maskCan.width) {
+      fxCtx.filter = `blur(${H()*.004}px)`; fxCtx.drawImage(maskCan,0,0,w,h);
+    }
     ctx.globalAlpha = 1; ctx.drawImage(fx,0,0); } },
 
   contour: { def:["#8a5c43",.3], draw(col,a) {
@@ -413,9 +418,12 @@ let last = -1, fps = 0, prevFrame = 0, ts = 0, frame = 0;
     ctx.filter = "none";
     const faces = lm.detectForVideo(video, ts).faceLandmarks;
     const k = bare ? 0 : amt.value/100;
-    // hair moves slowly and the segmenter is the expensive model — mask persists between runs
-    if (live.hair.on) ensureSeg();            // 16MB model, only fetched if hair is used
-    if (seg && live.hair.on && frame++ % 3 === 0) buildMask(seg.segmentForVideo(video, ts));
+    // hair moves slowly and the segmenter is the expensive model — mask persists between runs.
+    // skin needs it too, to stay off the fringe; it loads in the background and skin
+    // renders unmasked until the first mask lands
+    const needMask = live.hair.on || live.skin.on;
+    if (needMask) ensureSeg();                // 16MB model, fetched once either is used
+    if (seg && needMask && frame++ % 3 === 0) buildMask(seg.segmentForVideo(video, ts));
     if (k > 0) {
       pts = null; paint(k, true);
       for (let i = 0; i < faces.length; i++) { pts = stabilize(faces[i], i); paint(k, false); }
