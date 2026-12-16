@@ -75,12 +75,27 @@ const H = () => c.height;
 // draw(col, a) runs inside its own save/restore with globalAlpha already set.
 const PRODUCTS = {
   skin: { def:["#d9a88a",.45], label:"skin / base", draw(col,a) {
-    ovalPath(); [EYE_L,EYE_R,BROW_L,BROW_R,LIP_OUT].forEach(p => path2(p));
-    ctx.clip("evenodd");
-    ctx.filter = `blur(${H()*.012}px)`; ctx.globalAlpha = a*.85;
-    ctx.drawImage(video,0,0,c.width,c.height);        // blurred self-composite = smoothing
-    ctx.filter = "none"; ctx.globalCompositeOperation = "soft-light";
-    ctx.globalAlpha = a*.5; ctx.fillStyle = col; ctx.fillRect(0,0,c.width,c.height); } },
+    // build the effect offscreen and mask it with a blurred face shape: a hard clip
+    // drew a straight line down the far cheek on a 3/4 view, where the mesh's oval
+    // sits inside the visible face rather than on its silhouette
+    const w = c.width, h = c.height;
+    fx.width = w; fx.height = h;                       // also clears
+    fxCtx.drawImage(c,0,0);                            // soft-light needs what is under it
+    fxCtx.filter = `blur(${H()*.012}px)`; fxCtx.globalAlpha = a*.85;
+    fxCtx.drawImage(video,0,0,w,h);                    // blurred self-composite = smoothing
+    fxCtx.filter = "none"; fxCtx.globalCompositeOperation = "soft-light";
+    fxCtx.globalAlpha = a*.5; fxCtx.fillStyle = col; fxCtx.fillRect(0,0,w,h);
+    // the outer edge wants a wide feather; the eye, brow and lip holes are too small
+    // for it - the same blur half-fills them - so they are cut separately, tighter
+    const face = new Path2D(), holes = new Path2D();
+    ovalPath(FOREHEAD_LIFT, face);
+    [EYE_L,EYE_R,BROW_L,BROW_R,LIP_OUT].forEach(p => path2(p, holes));
+    fxCtx.globalAlpha = 1; fxCtx.fillStyle = "#000";
+    fxCtx.globalCompositeOperation = "destination-in";
+    fxCtx.filter = `blur(${H()*.018}px)`; fxCtx.fill(face);
+    fxCtx.globalCompositeOperation = "destination-out";
+    fxCtx.filter = `blur(${H()*.003}px)`; fxCtx.fill(holes);
+    ctx.globalAlpha = 1; ctx.drawImage(fx,0,0); } },
 
   contour: { def:["#8a5c43",.3], draw(col,a) {
     ctx.filter = `blur(${H()*.025}px)`; ctx.globalCompositeOperation = "multiply";
@@ -146,6 +161,7 @@ const PRODUCTS = {
 
 // ---- hair segmentation (ML model #2), loaded lazily on first use ----
 const maskCan = document.createElement("canvas"), maskCtx = maskCan.getContext("2d");
+const fx = document.createElement("canvas"), fxCtx = fx.getContext("2d");
 const tintCan = document.createElement("canvas"), tintCtx = tintCan.getContext("2d");
 let seg = null, segLoading = false;
 function ensureSeg() {
@@ -168,8 +184,9 @@ function buildMask(res) {
 }
 
 // subpath helpers: path2 adds without beginPath (for evenodd holes), open leaves it unclosed
-function path2(idx) { idx.forEach((i,n) => n ? ctx.lineTo(X(i),Y(i)) : ctx.moveTo(X(i),Y(i)));
-  ctx.closePath(); }
+// t is the context or a Path2D: both take moveTo/lineTo/closePath
+function path2(idx, t = ctx) { idx.forEach((i,n) => n ? t.lineTo(X(i),Y(i)) : t.moveTo(X(i),Y(i)));
+  t.closePath(); }
 function open(idx) { ctx.beginPath();
   idx.forEach((i,n) => n ? ctx.lineTo(X(i),Y(i)) : ctx.moveTo(X(i),Y(i))); }
 
@@ -179,21 +196,21 @@ function open(idx) { ctx.beginPath();
 // shortcut: a fixed lift bleeds onto hair that falls over the forehead; subtract the
 // hair segmentation mask here if that ever becomes visible at real opacities
 const FOREHEAD_LIFT = .16;
-function ovalPath(lift = FOREHEAD_LIFT) {
+function ovalPath(lift = FOREHEAD_LIFT, t = ctx) {
   const cx = X(152), cy = Y(152);                    // chin
   let ux = X(10) - cx, uy = Y(10) - cy;              // chin -> top of mesh = face "up"
   const h = Math.hypot(ux, uy) || 1; ux /= h; uy /= h;
   const proj = i => (X(i) - cx) * ux + (Y(i) - cy) * uy;
   const brow = Math.max(proj(105), proj(334));
   const span = Math.max(1e-6, h - brow);
-  ctx.beginPath();
+  if (t === ctx) ctx.beginPath();
   OVAL.forEach((i, n) => {
-    const t = Math.max(0, (proj(i) - brow) / span);  // 0 at brow, 1 at mesh top
-    const d = lift * h * t;
+    const f = Math.max(0, (proj(i) - brow) / span);  // 0 at brow, 1 at mesh top
+    const d = lift * h * f;
     const x = X(i) + ux * d, y = Y(i) + uy * d;
-    n ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    n ? t.lineTo(x, y) : t.moveTo(x, y);
   });
-  ctx.closePath();
+  t.closePath();
 }
 
 // Stroking the lash line centres the band on the eye, so half of it lands on the

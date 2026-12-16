@@ -6,7 +6,8 @@
     "serve": "python3 -m http.server 8777 --bind 127.0.0.1",
     "shot": "node shot.mjs natural noir cyberpunk golden kbeauty vampire y2k bollywood",
     "diag": "node diag.mjs",
-    "probe": "node probe.mjs"
+    "probe": "node probe.mjs",
+    "edge": "node edge.mjs"
   },
   "devDependencies": {
     "playwright": "^1.65.0"
