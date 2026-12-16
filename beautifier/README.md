@@ -106,9 +106,11 @@ EXPECT_LOCAL=1 npm run shot   # also fails if any request leaves loopback
 CDN=1 npm run shot     # force the CDN path even with vendor/ present
 npm run diag           # each product alone at full strength; fails on a no-op
 npm run probe -- 4     # paints one product bright green to show where it lands
-                       # (WAIT=17000 to let the hair mask load before a skin probe)
 npm run edge           # how hard the skin/base edge is, on the 3/4 view by default
 ```
+
+Each script waits for the face and then for the page's `data-mask="ready"`, set when
+the hair segmenter produces its first mask, rather than sleeping a fixed time.
 
 CI fetches `vendor/` (cached on the script's hash), renders face1 offline with
 `EXPECT_LOCAL=1`, renders face2 through the CDN so both paths stay covered, and runs

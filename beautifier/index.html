@@ -218,6 +218,7 @@ function buildMask(res) {
   }
   maskCtx.putImageData(hair,0,0); faceCtx.putImageData(face,0,0);
   m.close();
+  document.body.dataset.mask = "ready";       // the render scripts wait on this, not a sleep
 }
 
 // subpath helpers: path2 adds without beginPath (for evenodd holes), open leaves it unclosed

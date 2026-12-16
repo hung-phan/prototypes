@@ -11,6 +11,8 @@ page.on("pageerror", (e) => { console.error("pageerror:", e.message); process.ex
 await page.goto(`http://127.0.0.1:8777/index.html?photo=/fixtures/${process.env.FACE || "face2"}.jpg`);
 await page.waitForFunction(
   () => /\d+ face/.test(document.getElementById("msg").textContent), null, { timeout: 60000 });
+// the hair segmenter loads in the background; masked products look different once it lands
+await page.waitForFunction(() => document.body.dataset.mask === "ready", null, { timeout: 60000 });
 
 const grab = () => page.evaluate(() => {
   const c = document.getElementById("c");

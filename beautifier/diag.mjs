@@ -9,6 +9,8 @@ page.on("pageerror", e => console.error("pageerror:", e.message));
 await page.goto("http://127.0.0.1:8777/index.html?photo=/fixtures/face1.jpg");
 await page.waitForFunction(
   () => /\d+ face/.test(document.getElementById("msg").textContent), null, { timeout: 60000 });
+// the hair segmenter loads in the background; masked products look different once it lands
+await page.waitForFunction(() => document.body.dataset.mask === "ready", null, { timeout: 60000 });
 
 const names = await page.$$eval("#panel .p label", els => els.map(e => e.textContent));
 
@@ -41,7 +43,7 @@ for (let i = 0; i < names.length; i++) {
   await page.$$eval("#panel .p input[type=range]", (els, k) => {
     els[k].value = 100; els[k].dispatchEvent(new Event("input"));
   }, i);
-  await page.waitForTimeout(names[i] === "hair color" ? 16000 : 700);
+  await page.waitForTimeout(700);
   const { pct, worst } = await diff();
   console.log(`${names[i].padEnd(12)} changed ${String(pct).padStart(6)}% of pixels, max Δ ${worst}`);
   if (pct === 0) noops.push(names[i]);
