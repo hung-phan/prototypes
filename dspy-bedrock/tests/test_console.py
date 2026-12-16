@@ -960,3 +960,21 @@ async def test_a_failing_optimizer_is_reported_as_run_error():
 
     assert errors
     assert errors[0]["message"] == "the optimizer fell over"
+
+
+def test_the_client_marks_a_run_that_never_finished_as_interrupted():
+    """A fetch reader has no reconnect: a dropped stream just ends, and a truncated
+    answer then reads as a whole one. Verified in a browser against scripted streams
+    (cut off, failed request, HTTP 500); this guards the wiring against removal."""
+    from pathlib import Path
+
+    source = (Path(__file__).parent.parent / "src/dspy_bedrock/web/app.js").read_text()
+    send = source[
+        source.index("async function send(") : source.index("function interrupted(")
+    ]
+
+    assert 'event.type === "RUN_FINISHED" || event.type === "RUN_ERROR"' in send
+    assert "if (!ended) interrupted(" in send, "a stream that just stops goes unmarked"
+    assert "await request()" in send.split("try {", 1)[1], (
+        "a failed request goes unmarked"
+    )
