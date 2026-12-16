@@ -81,10 +81,10 @@ let pts = null;   // current face, set per frame so draw fns stay one-liners
 const X = i => pts[i].x * c.width, Y = i => pts[i].y * c.height;
 const path = idx => { ctx.beginPath();
   idx.forEach((i,n) => n ? ctx.lineTo(X(i),Y(i)) : ctx.moveTo(X(i),Y(i))); ctx.closePath(); };
-const blob = (i, r, col, stop="rgba(255,255,255,0)") => {
-  const g = ctx.createRadialGradient(X(i),Y(i),0, X(i),Y(i),r);
+const blob = (i, r, col, stop="rgba(255,255,255,0)", t=ctx) => {
+  const g = t.createRadialGradient(X(i),Y(i),0, X(i),Y(i),r);
   g.addColorStop(0,col); g.addColorStop(1,stop);
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(X(i),Y(i),r,0,7); ctx.fill(); };
+  t.fillStyle = g; t.beginPath(); t.arc(X(i),Y(i),r,0,7); t.fill(); };
 const H = () => c.height;
 
 // ---- one entry per product. Order here is the paint order. ----
@@ -124,8 +124,19 @@ const PRODUCTS = {
     [CONT_L,CONT_R].forEach(p => { open(p); ctx.stroke(); }); } },
 
   blush: { def:["#e08f86",.22], draw(col,a) {
-    ctx.filter = `blur(${H()*.028}px)`;
-    APPLE.forEach(i => blob(i, H()*.075, col)); } },
+    // on a 3/4 view the far cheek's blob runs past the silhouette onto the background;
+    // the segmenter's face-skin class is the real edge, so mask to it once it exists
+    if (!faceCan.width) {
+      ctx.filter = `blur(${H()*.028}px)`;
+      APPLE.forEach(i => blob(i, H()*.075, col));
+      return;
+    }
+    fx.width = c.width; fx.height = c.height;          // also clears
+    fxCtx.filter = `blur(${H()*.028}px)`;
+    APPLE.forEach(i => blob(i, H()*.075, col, undefined, fxCtx));
+    fxCtx.filter = `blur(${H()*.006}px)`; fxCtx.globalCompositeOperation = "destination-in";
+    fxCtx.drawImage(faceCan,0,0,c.width,c.height);
+    ctx.drawImage(fx,0,0); } },
 
   highlighter: { def:["#fff4e2",.3], draw(col,a) {
     ctx.filter = `blur(${H()*.018}px)`; ctx.globalCompositeOperation = "screen";
@@ -181,8 +192,11 @@ const PRODUCTS = {
 };
 
 // ---- hair segmentation (ML model #2), loaded lazily on first use ----
-const maskCan = document.createElement("canvas"), maskCtx = maskCan.getContext("2d");
+// a new canvas is 300x150, not empty: start the masks at 0x0 so "!width" means "no mask yet"
+const blank = () => Object.assign(document.createElement("canvas"), { width: 0, height: 0 });
+const maskCan = blank(), maskCtx = maskCan.getContext("2d");
 const fx = document.createElement("canvas"), fxCtx = fx.getContext("2d");
+const faceCan = blank(), faceCtx = faceCan.getContext("2d");
 const tintCan = document.createElement("canvas"), tintCtx = tintCan.getContext("2d");
 let seg = null, segLoading = false;
 function ensureSeg() {
@@ -192,13 +206,17 @@ function ensureSeg() {
     runningMode: "VIDEO", outputCategoryMask: true, outputConfidenceMasks: false,
   }).then(s => seg = s).catch(e => { msg.textContent = `hair model failed: ${e.message}`; });
 }
+// selfie_multiclass labels: 0 background, 1 hair, 2 body-skin, 3 face-skin, 4 clothes
+const HAIR = 1, FACE_SKIN = 3
 function buildMask(res) {
   const m = res.categoryMask, w = m.width, h = m.height, arr = m.getAsUint8Array();
-  if (maskCan.width !== w) { maskCan.width = w; maskCan.height = h; }
-  const img = maskCtx.createImageData(w,h);
-  for (let i = 0; i < arr.length; i++)
-    if (arr[i] === 1) img.data[i*4+3] = img.data[i*4] = img.data[i*4+1] = img.data[i*4+2] = 255; // 1 = hair
-  maskCtx.putImageData(img,0,0);
+  if (maskCan.width !== w) { maskCan.width = faceCan.width = w; maskCan.height = faceCan.height = h; }
+  const hair = maskCtx.createImageData(w,h), face = faceCtx.createImageData(w,h);
+  for (let i = 0; i < arr.length; i++) {
+    const out = arr[i] === HAIR ? hair : arr[i] === FACE_SKIN ? face : null;
+    if (out) out.data[i*4+3] = out.data[i*4] = out.data[i*4+1] = out.data[i*4+2] = 255;
+  }
+  maskCtx.putImageData(hair,0,0); faceCtx.putImageData(face,0,0);
   m.close();
 }
 
@@ -431,10 +449,10 @@ let last = -1, fps = 0, prevFrame = 0, ts = 0, frame = 0;
     const faces = lm.detectForVideo(video, ts).faceLandmarks;
     const k = bare ? 0 : amt.value/100;
     // hair moves slowly and the segmenter is the expensive model — mask persists between runs.
-    // skin needs it too, to stay off the fringe; it loads in the background and skin
-    // renders unmasked until the first mask lands
-    const needMask = live.hair.on || live.skin.on;
-    if (needMask) ensureSeg();                // 16MB model, fetched once either is used
+    // skin needs it to stay off the fringe and blush to stay on the face; it loads in the
+    // background, and both render unmasked until the first mask lands
+    const needMask = live.hair.on || live.skin.on || live.blush.on;
+    if (needMask) ensureSeg();                // 16MB model, fetched once any of them is used
     if (seg && needMask && frame++ % 3 === 0) buildMask(seg.segmentForVideo(video, ts));
     if (k > 0) {
       pts = null; paint(k, true);
