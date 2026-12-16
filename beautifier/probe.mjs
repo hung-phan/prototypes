@@ -11,6 +11,8 @@ page.on("pageerror", e => console.error("pageerror:", e.message));
 await page.goto(`http://127.0.0.1:8777/index.html?photo=/fixtures/${process.env.FACE || "face1"}.jpg`);
 await page.waitForFunction(
   () => /\d+ face/.test(document.getElementById("msg").textContent), null, { timeout: 60000 });
+// the hair segmenter loads in the background; masked products look different once it lands
+await page.waitForFunction(() => document.body.dataset.mask === "ready", null, { timeout: 60000 });
 
 const name = await page.$$eval("#panel .p label", (e, i) => e[i].textContent, idx);
 await page.$$eval("#panel .p input[type=checkbox]", (els, k) =>
@@ -21,7 +23,7 @@ await page.$$eval("#panel .p input[type=color]", (els, k) => {
 await page.$$eval("#panel .p input[type=range]", (els, k) => {
   els[k].value = 100; els[k].dispatchEvent(new Event("input"));
 }, idx);
-await page.waitForTimeout(+(process.env.WAIT || 1200));
+await page.waitForTimeout(1200);
 
 const png = await page.evaluate(() => document.getElementById("c")
   .toDataURL("image/png").slice("data:image/png;base64,".length));
