@@ -57,7 +57,7 @@ eyeshadow, eyeliner, mascara, brows, lipstick (an even-odd ring, so the teeth st
 clean), gloss, and hair colour.
 
 Hair uses a second model, the `selfie_multiclass_256x256` segmenter. It loads in the
-background the first time hair colour or skin/base is on - which is every style -
+background the first time hair colour, skin/base or blush is on - which is every style -
 runs every third frame, and tints with the `color` blend so the strands survive.
 
 `STYLES` is eight presets - natural, noir, cyberpunk, golden, kbeauty, vampire, y2k,
@@ -86,6 +86,11 @@ Decisions that look odd and are deliberate:
   out of the skin effect, which brings that to about 3%; the rest is the soft edge of a
   256-pixel mask scaled up. It is why skin now loads the segmenter too: 16 MB more on
   first use, in exchange for not tinting anyone's fringe.
+- **Blush stops at the silhouette.** On a 3/4 view the far cheek's blob ran past the
+  face onto the background. The segmenter's face-skin class is the real edge, so blush
+  is masked to it: blush-changed background pixels beside the far cheek fell from
+  10,083 to 663 on the 3/4 fixture. The face oval could not do this job - it sits inside
+  the visible far cheek, which is the problem the skin feather had to work around.
 - **Timestamps are forced to increase strictly**, which MediaPipe requires.
 
 ## Checking it
