@@ -26,7 +26,19 @@ No camera? `?photo=/fixtures/face1.jpg` runs the full pipeline on a still image.
 
 The first load pulls about 4 MB of face model from Google's CDN, then a 16 MB hair
 segmenter in the background, so it needs internet. Makeup appears as soon as the face
-model is ready; the segmenter only sharpens the skin at the hairline once it lands. Chrome works best; Safari older
+model is ready; the segmenter only sharpens the skin at the hairline once it lands.
+
+To run with no CDN at all, fetch the pinned files once:
+
+```sh
+./fetch-models.sh      # 38 MB into vendor/ (gitignored); each file checked by SHA-256
+```
+
+The page uses `vendor/` whenever it is there, and says "loading model (local)" while it
+starts; `?cdn` forces the CDN anyway. Nothing is committed: the bundle, wasm and models
+are Google's, about 38 MB, and pinning them by version and checksum gives the same
+reproducibility without putting binaries in the repo. A checksum mismatch fails the
+fetch and leaves no file behind. Chrome works best; Safari older
 than 18 skips the colour grade.
 
 ## Using it
@@ -85,13 +97,17 @@ generator's watermark. With the folder served (`npm run serve`):
 npm install && npx playwright install chromium
 npm run shot           # all 8 styles on face1; fails on any page error
 FACE=face2 npm run shot
+EXPECT_LOCAL=1 npm run shot   # also fails if any request leaves loopback
+CDN=1 npm run shot     # force the CDN path even with vendor/ present
 npm run diag           # each product alone at full strength; fails on a no-op
 npm run probe -- 4     # paints one product bright green to show where it lands
                        # (WAIT=17000 to let the hair mask load before a skin probe)
 npm run edge           # how hard the skin/base edge is, on the 3/4 view by default
 ```
 
-CI runs `shot` on both faces and `diag` on every change.
+CI fetches `vendor/` (cached on the script's hash), renders face1 offline with
+`EXPECT_LOCAL=1`, renders face2 through the CDN so both paths stay covered, and runs
+`diag`.
 
 Verified headless: all eight styles render on both fixtures with no page errors,
 including the 3/4 view, and every product changes pixels when used alone - from 0.12%
@@ -102,6 +118,5 @@ question.
 
 ## Open
 
-- The models load from CDNs; vendoring them would let it run offline.
 - Two fixture faces is thin coverage. More face shapes and skin tones would test
   placement and the skin tint properly.

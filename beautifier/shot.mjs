@@ -14,8 +14,14 @@ page.on("pageerror", e => errors.push(`pageerror: ${e.message}`));
 page.on("console", m => m.type() === "error" && !m.text().startsWith("INFO:")
   && errors.push(`console: ${m.text()}`));
 
+// anything fetched off loopback; with EXPECT_LOCAL=1 one such request fails the run
+const offbox = [];
+page.on("request", r => { if (!r.url().startsWith(BASE) && !r.url().startsWith("data:"))
+  offbox.push(r.url()); });
+
 const FACE = process.env.FACE || "face1";
-await page.goto(`${BASE}/index.html?photo=/fixtures/${FACE}.jpg`);
+const CDN = process.env.CDN ? "&cdn" : "";
+await page.goto(`${BASE}/index.html?photo=/fixtures/${FACE}.jpg${CDN}`);
 await page.waitForFunction(
   () => /\d+ face/.test(document.getElementById("msg").textContent), null, { timeout: 60000 });
 console.log("status:", await page.textContent("#msg"));
@@ -35,5 +41,8 @@ for (const s of styles) {
 }
 
 await browser.close();
+console.log(`requests off loopback: ${offbox.length}`);
+if (process.env.EXPECT_LOCAL && offbox.length)
+  errors.push(`expected no requests off loopback, got:\n  ${offbox.join("\n  ")}`);
 if (errors.length) { console.error("\nERRORS:\n" + errors.join("\n")); process.exit(1); }
 console.log("no page errors");

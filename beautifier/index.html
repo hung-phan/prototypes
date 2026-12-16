@@ -34,8 +34,24 @@
 <div id="panel"><h3>makeup</h3></div>
 
 <script type="module">
-import { FaceLandmarker, ImageSegmenter, FilesetResolver } from
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/vision_bundle.mjs";
+// ./fetch-models.sh fills vendor/ with the same pinned files; when it is there the page
+// needs no CDN at all. ?cdn forces the CDN, so both paths stay testable.
+const JS_CDN = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18";
+const MODEL_CDN = "https://storage.googleapis.com/mediapipe-models";
+const CDN = {
+  bundle: `${JS_CDN}/vision_bundle.mjs`, wasm: `${JS_CDN}/wasm`,
+  face: `${MODEL_CDN}/face_landmarker/face_landmarker/float16/1/face_landmarker.task`,
+  hair: `${MODEL_CDN}/image_segmenter/selfie_multiclass_256x256/float32/1/selfie_multiclass_256x256.tflite`,
+};
+const LOCAL = {
+  bundle: "./vendor/vision_bundle.mjs", wasm: "./vendor/wasm",
+  face: "./vendor/face_landmarker.task", hair: "./vendor/selfie_multiclass_256x256.tflite",
+};
+const params = new URLSearchParams(location.search);
+const vendored = !params.has("cdn")
+  && await fetch(LOCAL.face, { method: "HEAD" }).then(r => r.ok, () => false);
+const SRC = vendored ? LOCAL : CDN;
+const { FaceLandmarker, ImageSegmenter, FilesetResolver } = await import(SRC.bundle);
 
 // ---- MediaPipe FaceMesh index loops (478 landmarks) ----
 const OVAL   = [10,338,297,332,284,251,389,356,454,323,361,288,397,365,379,378,400,377,152,
@@ -172,9 +188,7 @@ let seg = null, segLoading = false;
 function ensureSeg() {
   if (seg || segLoading) return; segLoading = true;
   ImageSegmenter.createFromOptions(vision, {
-    baseOptions: { modelAssetPath:
-      "https://storage.googleapis.com/mediapipe-models/image_segmenter/selfie_multiclass_256x256/float32/latest/selfie_multiclass_256x256.tflite",
-      delegate: "GPU" },
+    baseOptions: { modelAssetPath: SRC.hair, delegate: "GPU" },
     runningMode: "VIDEO", outputCategoryMask: true, outputConfidenceMasks: false,
   }).then(s => seg = s).catch(e => { msg.textContent = `hair model failed: ${e.message}`; });
 }
@@ -376,12 +390,10 @@ function paint(k, globals) {
 }
 
 // ---- camera + loop ----
-const vision = await FilesetResolver.forVisionTasks(
-  "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.18/wasm");
+msg.textContent = `loading model${vendored ? " (local)" : ""}…`;
+const vision = await FilesetResolver.forVisionTasks(SRC.wasm);
 const lm = await FaceLandmarker.createFromOptions(vision, {
-  baseOptions: { modelAssetPath:
-    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
-    delegate: "GPU" },
+  baseOptions: { modelAssetPath: SRC.face, delegate: "GPU" },
   runningMode: "VIDEO", numFaces: 2,
   minFaceDetectionConfidence: .4,   // catch faces in poor light
   minFacePresenceConfidence: .5,
@@ -389,7 +401,7 @@ const lm = await FaceLandmarker.createFromOptions(vision, {
 });
 
 // ?photo=<url> runs the whole pipeline on a still instead of the camera
-const photo = new URLSearchParams(location.search).get("photo");
+const photo = params.get("photo");
 let video;
 if (photo) {
   video = new Image(); video.crossOrigin = "anonymous"; video.src = photo;
