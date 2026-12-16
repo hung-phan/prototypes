@@ -63,6 +63,11 @@ Decisions that look odd and are deliberate:
 - **The face oval is extended upward.** MediaPipe's mesh stops at the brows, so
   `ovalPath()` lifts the oval along the face's own up-axis - so it survives head tilt -
   and tapers to nothing at the brow line.
+- **Skin/base is feathered, not clipped.** On a 3/4 view the mesh's oval sits inside
+  the visible far cheek rather than on its silhouette, so a hard clip drew a straight
+  line down it. The effect is built offscreen and masked with a blurred face shape;
+  the eye, brow and lip holes are cut with a much tighter blur, because the wide one
+  half-fills them.
 - **Timestamps are forced to increase strictly**, which MediaPipe requires.
 
 ## Checking it
@@ -76,19 +81,20 @@ npm run shot           # all 8 styles on face1; fails on any page error
 FACE=face2 npm run shot
 npm run diag           # each product alone at full strength; fails on a no-op
 npm run probe -- 4     # paints one product bright green to show where it lands
+npm run edge           # how hard the skin/base edge is, on the 3/4 view by default
 ```
 
 CI runs `shot` on both faces and `diag` on every change.
 
 Verified headless: all eight styles render on both fixtures with no page errors,
 including the 3/4 view, and every product changes pixels when used alone - from 0.12%
-for gloss to 28.6% for skin. **Not verified:** a real webcam, and real frame rates -
-headless CPU gives 2-4 fps, which means nothing.
+for gloss to 30.8% for skin. **Not verified:** a real webcam, and real frame rates -
+headless CPU gives 2-4 fps, which means nothing. The feathered skin costs an extra
+full-frame offscreen copy per face per frame; whether that matters is a webcam
+question.
 
 ## Open
 
-- On the 3/4 view, the far cheek shows a hard vertical edge near the face outline,
-  where blush and skin smoothing stop.
 - The forehead extension can bleed onto hair that falls over it; subtracting the hair
   mask there would fix that.
 - The models load from CDNs; vendoring them would let it run offline.
