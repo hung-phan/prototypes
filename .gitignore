@@ -11,7 +11,5 @@
 
 # Agent tooling and session scratch
 .project-state/
-.agents/
-.claude/
 .serena/
 .zed/
